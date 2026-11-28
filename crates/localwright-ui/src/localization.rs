@@ -98,6 +98,24 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         "Save as…" => "Guardar como…",
         "New project tab" => "Nueva pestaña de proyecto",
         "Close project tab" => "Cerrar pestaña de proyecto",
+        "selected" => "seleccionado",
+        "of" => "de",
+        "Path to local input" => "Ruta del archivo de entrada",
+        "Output path" => "Ruta del archivo de salida",
+        "See operation description" => "Consulte la descripción de la operación",
+        "Data table" => "Tabla de datos",
+        "First" => "Primera",
+        "Previous" => "Anterior",
+        "Next" => "Siguiente",
+        "Last" => "Última",
+        "Search values in the loaded table" => "Buscar valores en la tabla cargada",
+        "Rows" => "Filas",
+        "rows match the loaded page filter" => "filas coinciden con el filtro de la página cargada",
+        "Row" => "Fila",
+        "Page" => "Página",
+        "Previous page" => "Página anterior",
+        "Next page" => "Página siguiente",
+        "Select row" => "Seleccionar fila",
         "Save workspace session…" => "Guardar sesión del espacio…",
         "Restore workspace session…" => "Restaurar sesión del espacio…",
         "Run operation" => "Ejecutar operación",
@@ -135,5 +153,24 @@ mod tests {
         );
         assert_eq!(translate(Language::Spanish, "Run"), "Ejecutar");
         assert_eq!(translate(Language::English, "Run"), "Run");
+    }
+
+    #[test]
+    fn localizes_table_and_file_controls_without_translating_data() {
+        for (source, expected) in [
+            ("Browse…", "Examinar…"),
+            ("Save as…", "Guardar como…"),
+            ("Previous page", "Página anterior"),
+            ("Next page", "Página siguiente"),
+            ("Rows", "Filas"),
+            ("Select row", "Seleccionar fila"),
+            ("Data table", "Tabla de datos"),
+        ] {
+            assert_eq!(translate(Language::Spanish, source), expected);
+        }
+        assert_eq!(
+            translate(Language::Spanish, "experiment label"),
+            "experiment label"
+        );
     }
 }
