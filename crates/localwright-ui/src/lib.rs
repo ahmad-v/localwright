@@ -238,9 +238,8 @@ fn rgb(c: [u8; 3]) -> Color {
     Color::from_rgb8(c[0], c[1], c[2])
 }
 fn readable_text(background: Color) -> Color {
-    let channels = |color: Color| {
-        [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8)
-    };
+    let channels =
+        |color: Color| [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8);
     let background = channels(background);
     if contrast_ratio(background, [0, 0, 0]) >= contrast_ratio(background, [255, 255, 255]) {
         Color::BLACK
