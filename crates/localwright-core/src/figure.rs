@@ -2061,6 +2061,29 @@ mod tests {
         assert!(content.contains("/MediaBox"));
         assert!(!content.contains("/Subtype /Image"));
 
+        let positive_points = [(1.0, 1.0), (10.0, 100.0)];
+        let positive_series = [FigureSeries::new(
+            "Logarithmic",
+            &positive_points,
+            SeriesStyle::MONOCHROME,
+        )];
+        let configured = line_series_pdf_configured(
+            &positive_series,
+            dimensions,
+            fixture_labels(),
+            FigureConfig {
+                x_scale: AxisScale::Log10,
+                y_scale: AxisScale::Log10,
+                tick_count: 3,
+                tick_format: TickFormat::Scientific {
+                    significant_digits: 3,
+                },
+                show_legend: false,
+            },
+        )
+        .unwrap();
+        assert!(configured.starts_with(b"%PDF-"));
+
         let directory = tempfile::tempdir().unwrap();
         let output = directory.path().join("figure.pdf");
         export_line_series_pdf(&output, &series, dimensions, fixture_labels()).unwrap();
