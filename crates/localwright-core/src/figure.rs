@@ -1078,10 +1078,8 @@ fn multi_series_svg(
 
     write_axis_ticks(
         &mut svg,
-        axis_min,
-        axis_max,
-        y_axis_min,
-        y_axis_max,
+        (axis_min, axis_max),
+        (y_axis_min, y_axis_max),
         config,
         plot_right,
         plot_bottom,
@@ -1195,14 +1193,14 @@ fn format_tick(value: f64, format: TickFormat) -> String {
 
 fn write_axis_ticks(
     svg: &mut String,
-    xmin: f64,
-    xmax: f64,
-    ymin: f64,
-    ymax: f64,
+    x_range: (f64, f64),
+    y_range: (f64, f64),
     config: FigureConfig,
     plot_right: f64,
     plot_bottom: f64,
 ) -> Result<()> {
+    let (xmin, xmax) = x_range;
+    let (ymin, ymax) = y_range;
     let x0 = MULTI_LEFT;
     let y0 = MULTI_TOP;
     let plot_width = plot_right - MULTI_LEFT;
