@@ -93,6 +93,7 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         "Run" => "Ejecutar",
         "Cancel" => "Cancelar",
         "Browse" => "Examinar",
+        "Browse…" => "Examinar…",
         "Save as" => "Guardar como",
         "Open input…" => "Abrir entrada…",
         "Save as…" => "Guardar como…",
@@ -160,6 +161,8 @@ mod tests {
         for (source, expected) in [
             ("Browse…", "Examinar…"),
             ("Save as…", "Guardar como…"),
+            ("Path to local input", "Ruta del archivo de entrada"),
+            ("Output path", "Ruta del archivo de salida"),
             ("Previous page", "Página anterior"),
             ("Next page", "Página siguiente"),
             ("Rows", "Filas"),
