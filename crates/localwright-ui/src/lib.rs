@@ -1337,7 +1337,7 @@ impl State {
                 close
             });
         }
-        let add_project = button(format!("{} (Ctrl/Command+T)", tr("New project tab")));
+        let add_project = button(text(format!("{} (Ctrl/Command+T)", tr("New project tab"))));
         project_tabs = project_tabs.push(if self.projects.len() < MAX_PROJECT_TABS {
             add_project.on_press(Message::NewProject)
         } else {
