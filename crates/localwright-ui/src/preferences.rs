@@ -15,7 +15,7 @@ pub(super) struct Preferences {
     schema_version: u32,
     pub theme: String,
     /// Whether to select the system light/dark baseline detected at startup.
-    #[serde(default)]
+    #[serde(default = "default_follow_system_appearance")]
     pub follow_system_appearance: bool,
     /// Interface language identifier (`en` or `es`).
     #[serde(default = "default_language")]
@@ -49,12 +49,18 @@ fn default_language() -> String {
     "en".into()
 }
 
+fn default_follow_system_appearance() -> bool {
+    // Older persisted settings are explicit theme choices unless the field is
+    // present. Fresh installations use the requested system default instead.
+    false
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             schema_version: 1,
             theme: "Modern Light".into(),
-            follow_system_appearance: false,
+            follow_system_appearance: true,
             language: default_language(),
             scale: 100,
             panel_ratio: default_panel_ratio(),
@@ -257,6 +263,7 @@ mod tests {
 
     #[test]
     fn persists_system_appearance_preference_and_migrates_older_settings() {
+        assert!(Preferences::default().follow_system_appearance);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("app/workbench.json");
         let mut prefs = Preferences {
