@@ -30,3 +30,7 @@ figure-pdf = ["dep:svg2pdf", "dep:usvg"]
 name = "scientific_pdf"
 required-features = ["figure-pdf"]
 
+[[example]]
+name = "scientific_log_axes"
+required-features = ["figure-pdf"]
+

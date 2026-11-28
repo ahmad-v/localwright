@@ -120,6 +120,66 @@ pub struct FigureLabels<'a> {
     pub y_axis: &'a str,
 }
 
+/// Coordinate transformation used by one plot axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisScale {
+    /// Equal distances represent equal value differences.
+    Linear,
+    /// Equal distances represent equal powers of ten.
+    Log10,
+}
+
+/// Numeric format for generated axis tick labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickFormat {
+    /// Fixed decimal precision, from zero through eight digits.
+    Fixed { decimals: u8 },
+    /// Scientific notation with one through eight significant digits.
+    Scientific { significant_digits: u8 },
+}
+
+/// Reproducible axis and legend controls for a scientific figure.
+///
+/// Axis labels are supplied through [`FigureLabels`] and may include units,
+/// such as `Time (s)` or `Concentration (mg/L)`. These settings affect both
+/// SVG generation and PDF exports that use the same renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FigureConfig {
+    pub x_scale: AxisScale,
+    pub y_scale: AxisScale,
+    /// Number of evenly spaced ticks (in transformed coordinates), 2..=12.
+    pub tick_count: u8,
+    pub tick_format: TickFormat,
+    pub show_legend: bool,
+}
+
+impl Default for FigureConfig {
+    fn default() -> Self {
+        Self {
+            x_scale: AxisScale::Linear,
+            y_scale: AxisScale::Linear,
+            tick_count: 4,
+            tick_format: TickFormat::Fixed { decimals: 2 },
+            show_legend: true,
+        }
+    }
+}
+
+impl FigureConfig {
+    fn validate(self) -> Result<Self> {
+        if !(2..=12).contains(&self.tick_count) {
+            return Err(Error::input("Figure tick count must be in 2..=12"));
+        }
+        match self.tick_format {
+            TickFormat::Fixed { decimals } if decimals <= 8 => {}
+            TickFormat::Scientific { significant_digits }
+                if (1..=8).contains(&significant_digits) => {}
+            _ => return Err(Error::input("Invalid figure tick precision")),
+        }
+        Ok(self)
+    }
+}
+
 impl FigureLabels<'_> {
     fn validate(self) -> Result<Self> {
         for label in [self.title, self.x_axis, self.y_axis] {
@@ -299,7 +359,32 @@ pub fn line_series_svg_labeled(
     height: u32,
     labels: FigureLabels<'_>,
 ) -> Result<String> {
-    multi_series_svg(series, width, height, PlotKind::Line, labels.validate()?)
+    multi_series_svg(
+        series,
+        width,
+        height,
+        PlotKind::Line,
+        labels.validate()?,
+        FigureConfig::default(),
+    )
+}
+
+/// Render multi-series lines with explicit, reproducible axis and legend controls.
+pub fn line_series_svg_configured(
+    series: &[FigureSeries<'_>],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<String> {
+    multi_series_svg(
+        series,
+        width,
+        height,
+        PlotKind::Line,
+        labels.validate()?,
+        config.validate()?,
+    )
 }
 
 /// Render multiple scatter series on shared axes with an accessible legend.
@@ -309,7 +394,62 @@ pub fn scatter_series_svg_labeled(
     height: u32,
     labels: FigureLabels<'_>,
 ) -> Result<String> {
-    multi_series_svg(series, width, height, PlotKind::Scatter, labels.validate()?)
+    multi_series_svg(
+        series,
+        width,
+        height,
+        PlotKind::Scatter,
+        labels.validate()?,
+        FigureConfig::default(),
+    )
+}
+
+/// Render multi-series scatter data with explicit, reproducible axis controls.
+pub fn scatter_series_svg_configured(
+    series: &[FigureSeries<'_>],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<String> {
+    multi_series_svg(
+        series,
+        width,
+        height,
+        PlotKind::Scatter,
+        labels.validate()?,
+        config.validate()?,
+    )
+}
+
+/// Export configured multi-series lines to a new SVG path without overwriting.
+pub fn export_line_series_svg_configured(
+    path: &Path,
+    series: &[FigureSeries<'_>],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<()> {
+    write_bytes(
+        path,
+        line_series_svg_configured(series, width, height, labels, config)?.as_bytes(),
+    )
+}
+
+/// Export configured multi-series scatter data to a new SVG path.
+pub fn export_scatter_series_svg_configured(
+    path: &Path,
+    series: &[FigureSeries<'_>],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<()> {
+    write_bytes(
+        path,
+        scatter_series_svg_configured(series, width, height, labels, config)?.as_bytes(),
+    )
 }
 
 /// Render point estimates and vertical uncertainty intervals on shared axes.
@@ -586,6 +726,62 @@ pub fn line_series_pdf(
     svg_to_pdf(&svg)
 }
 
+/// Render configured multi-series lines to vector PDF at physical dimensions.
+#[cfg(feature = "figure-pdf")]
+pub fn line_series_pdf_configured(
+    series: &[FigureSeries<'_>],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<Vec<u8>> {
+    let (width, height) = dimensions.css_pixels()?;
+    let svg = line_series_svg_configured(series, width, height, labels, config)?;
+    svg_to_pdf(&svg)
+}
+
+/// Render configured multi-series scatter data to vector PDF at physical dimensions.
+#[cfg(feature = "figure-pdf")]
+pub fn scatter_series_pdf_configured(
+    series: &[FigureSeries<'_>],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<Vec<u8>> {
+    let (width, height) = dimensions.css_pixels()?;
+    let svg = scatter_series_svg_configured(series, width, height, labels, config)?;
+    svg_to_pdf(&svg)
+}
+
+/// Export configured multi-series lines to a new vector PDF path.
+#[cfg(feature = "figure-pdf")]
+pub fn export_line_series_pdf_configured(
+    path: &Path,
+    series: &[FigureSeries<'_>],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<()> {
+    write_bytes(
+        path,
+        &line_series_pdf_configured(series, dimensions, labels, config)?,
+    )
+}
+
+/// Export configured multi-series scatter data to a new vector PDF path.
+#[cfg(feature = "figure-pdf")]
+pub fn export_scatter_series_pdf_configured(
+    path: &Path,
+    series: &[FigureSeries<'_>],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+    config: FigureConfig,
+) -> Result<()> {
+    write_bytes(
+        path,
+        &scatter_series_pdf_configured(series, dimensions, labels, config)?,
+    )
+}
+
 /// Render a labeled multi-series scatter figure to a vector PDF buffer.
 #[cfg(feature = "figure-pdf")]
 pub fn scatter_series_pdf(
@@ -732,7 +928,9 @@ fn multi_series_svg(
     height: u32,
     kind: PlotKind,
     labels: FigureLabels<'_>,
+    config: FigureConfig,
 ) -> Result<String> {
+    let config = config.validate()?;
     if series.is_empty()
         || series.len() > MAX_FIGURE_SERIES
         || !(400..=4000).contains(&width)
@@ -772,6 +970,8 @@ fn multi_series_svg(
             if !x.is_finite() || !y.is_finite() {
                 return Err(Error::input("Figure points must be finite"));
             }
+            axis_transform(x, config.x_scale)?;
+            axis_transform(y, config.y_scale)?;
             xmin = xmin.min(x);
             xmax = xmax.max(x);
             ymin = ymin.min(y);
@@ -787,11 +987,27 @@ fn multi_series_svg(
     }
 
     let (w, h) = (width as f64, height as f64);
-    let plot_right = w - MULTI_RIGHT;
+    let axis_min = axis_transform(xmin, config.x_scale)?;
+    let axis_max = axis_transform(xmax, config.x_scale)?;
+    let (y_axis_min, y_axis_max) = axis_bounds(ymin, ymax, config.y_scale)?;
+    if axis_min == axis_max {
+        return Err(Error::input("Axes need nonconstant finite ranges"));
+    }
+    if !(axis_max - axis_min).is_finite() || !(y_axis_max - y_axis_min).is_finite() {
+        return Err(Error::input("Axis transformed range is too large"));
+    }
+    let right_margin = if config.show_legend {
+        MULTI_RIGHT
+    } else {
+        24.0
+    };
+    let plot_right = w - right_margin;
     let plot_bottom = h - MULTI_BOTTOM;
     let plot_width = plot_right - MULTI_LEFT;
     let plot_height = plot_bottom - MULTI_TOP;
-    if plot_width < 100.0 || plot_height < series.len() as f64 * MULTI_LEGEND_ROW {
+    if plot_width < 100.0
+        || config.show_legend && plot_height < series.len() as f64 * MULTI_LEGEND_ROW
+    {
         return Err(Error::input(
             "Figure is too small for its axis labels and series legend",
         ));
@@ -815,19 +1031,26 @@ fn multi_series_svg(
     );
 
     for entry in series {
-        let coordinates = entry.points.iter().map(|&(x, y)| {
-            let px = MULTI_LEFT + (x - xmin) / (xmax - xmin) * plot_width;
-            let y_fraction = if ymin == ymax {
-                0.5
-            } else {
-                (y - ymin) / (ymax - ymin)
-            };
-            let py = plot_bottom - y_fraction * plot_height;
-            (px, py)
-        });
+        let coordinates = entry
+            .points
+            .iter()
+            .map(|&(x, y)| {
+                let transformed_x = axis_transform(x, config.x_scale)?;
+                let transformed_y = axis_transform(y, config.y_scale)?;
+                let px =
+                    MULTI_LEFT + (transformed_x - axis_min) / (axis_max - axis_min) * plot_width;
+                let y_fraction = if y_axis_min == y_axis_max {
+                    0.5
+                } else {
+                    (transformed_y - y_axis_min) / (y_axis_max - y_axis_min)
+                };
+                let py = plot_bottom - y_fraction * plot_height;
+                Ok((px, py))
+            })
+            .collect::<Result<Vec<_>>>()?;
         match kind {
             PlotKind::Scatter => {
-                for (px, py) in coordinates {
+                for &(px, py) in &coordinates {
                     write_marker(&mut svg, entry.style.marker, px, py, 3.0, entry.style.color);
                 }
             }
@@ -842,46 +1065,25 @@ fn multi_series_svg(
                     r#"<polyline fill="none" stroke="{}" stroke-width="2"{} points=""#,
                     entry.style.color, dash
                 );
-                for (px, py) in coordinates {
+                for &(px, py) in &coordinates {
                     let _ = write!(svg, " {px:.3},{py:.3}");
                 }
                 svg.push_str(r#""/>"#);
-                for &(x, y) in entry.points {
-                    let px = MULTI_LEFT + (x - xmin) / (xmax - xmin) * plot_width;
-                    let y_fraction = if ymin == ymax {
-                        0.5
-                    } else {
-                        (y - ymin) / (ymax - ymin)
-                    };
-                    let py = plot_bottom - y_fraction * plot_height;
+                for &(px, py) in &coordinates {
                     write_marker(&mut svg, entry.style.marker, px, py, 2.6, entry.style.color);
                 }
             }
         }
     }
 
-    let x_tick_y = h - 44.0;
-    let _ = write!(
-        svg,
-        r#"<text x="{MULTI_LEFT}" y="{x_tick_y}">{xmin:.4}</text><text x="{plot_right}" y="{x_tick_y}" text-anchor="end">{xmax:.4}</text>"#
-    );
-    if ymin == ymax {
-        let _ = write!(
-            svg,
-            r#"<text x="{}" y="{}" text-anchor="end">{ymin:.4}</text>"#,
-            MULTI_LEFT - 8.0,
-            (MULTI_TOP + plot_bottom) / 2.0
-        );
-    } else {
-        let _ = write!(
-            svg,
-            r#"<text x="{}" y="{}" text-anchor="end">{ymax:.4}</text><text x="{}" y="{}" text-anchor="end">{ymin:.4}</text>"#,
-            MULTI_LEFT - 8.0,
-            MULTI_TOP + 4.0,
-            MULTI_LEFT - 8.0,
-            plot_bottom
-        );
-    }
+    write_axis_ticks(
+        &mut svg,
+        (axis_min, axis_max),
+        (y_axis_min, y_axis_max),
+        config,
+        plot_right,
+        plot_bottom,
+    )?;
     let _ = write!(
         svg,
         r#"<text x="{}" y="{}" text-anchor="middle" font-size="12">{x_axis}</text><text x="16" y="{}" transform="rotate(-90 16 {})" text-anchor="middle" font-size="12">{y_axis}</text></g>"#,
@@ -891,54 +1093,161 @@ fn multi_series_svg(
         (MULTI_TOP + plot_bottom) / 2.0
     );
 
-    let legend_x = plot_right + 14.0;
-    svg.push_str(r#"<g role="group" aria-label="Legend" fill="black" font-family="sans-serif" font-size="11">"#);
-    for (index, entry) in series.iter().enumerate() {
-        let y = MULTI_TOP + 13.0 + index as f64 * MULTI_LEGEND_ROW;
-        match kind {
-            PlotKind::Scatter => {
-                write_marker(
-                    &mut svg,
-                    entry.style.marker,
-                    legend_x + 8.0,
-                    y - 4.0,
-                    3.0,
-                    entry.style.color,
-                );
+    if config.show_legend {
+        let legend_x = plot_right + 14.0;
+        svg.push_str(r#"<g role="group" aria-label="Legend" fill="black" font-family="sans-serif" font-size="11">"#);
+        for (index, entry) in series.iter().enumerate() {
+            let y = MULTI_TOP + 13.0 + index as f64 * MULTI_LEGEND_ROW;
+            match kind {
+                PlotKind::Scatter => {
+                    write_marker(
+                        &mut svg,
+                        entry.style.marker,
+                        legend_x + 8.0,
+                        y - 4.0,
+                        3.0,
+                        entry.style.color,
+                    );
+                }
+                PlotKind::Line => {
+                    let dash = if entry.style.dashed {
+                        " stroke-dasharray=\"7 4\""
+                    } else {
+                        ""
+                    };
+                    let _ = write!(
+                        svg,
+                        r#"<path d="M {legend_x} {y_minus_4} H {line_end}" fill="none" stroke="{}" stroke-width="2"{}/>"#,
+                        entry.style.color,
+                        dash,
+                        y_minus_4 = y - 4.0,
+                        line_end = legend_x + 16.0,
+                    );
+                    write_marker(
+                        &mut svg,
+                        entry.style.marker,
+                        legend_x + 8.0,
+                        y - 4.0,
+                        2.6,
+                        entry.style.color,
+                    );
+                }
             }
-            PlotKind::Line => {
-                let dash = if entry.style.dashed {
-                    " stroke-dasharray=\"7 4\""
-                } else {
-                    ""
-                };
-                let _ = write!(
-                    svg,
-                    r#"<path d="M {legend_x} {y_minus_4} H {line_end}" fill="none" stroke="{}" stroke-width="2"{}/>"#,
-                    entry.style.color,
-                    dash,
-                    y_minus_4 = y - 4.0,
-                    line_end = legend_x + 16.0,
-                );
-                write_marker(
-                    &mut svg,
-                    entry.style.marker,
-                    legend_x + 8.0,
-                    y - 4.0,
-                    2.6,
-                    entry.style.color,
-                );
-            }
+            let label = escape_xml(entry.label);
+            let _ = write!(
+                svg,
+                r#"<text x="{}" y="{y}">{label}</text>"#,
+                legend_x + 24.0
+            );
         }
-        let label = escape_xml(entry.label);
+        svg.push_str("</g></svg>");
+    } else {
+        svg.push_str("</svg>");
+    }
+    Ok(svg)
+}
+
+fn axis_transform(value: f64, scale: AxisScale) -> Result<f64> {
+    match scale {
+        AxisScale::Linear => Ok(value),
+        AxisScale::Log10 if value > 0.0 => Ok(value.log10()),
+        AxisScale::Log10 => Err(Error::input("Log10 axes require strictly positive values")),
+    }
+}
+
+fn axis_bounds(minimum: f64, maximum: f64, scale: AxisScale) -> Result<(f64, f64)> {
+    let mut minimum = axis_transform(minimum, scale)?;
+    let mut maximum = axis_transform(maximum, scale)?;
+    if minimum == maximum {
+        let padding = match scale {
+            AxisScale::Linear => (minimum.abs() * 0.05).max(1.0),
+            AxisScale::Log10 => 0.5,
+        };
+        minimum -= padding;
+        maximum += padding;
+    }
+    if minimum == maximum
+        || !minimum.is_finite()
+        || !maximum.is_finite()
+        || !(maximum - minimum).is_finite()
+    {
+        return Err(Error::input("Axes need a finite, nonconstant range"));
+    }
+    Ok((minimum, maximum))
+}
+
+fn format_tick(value: f64, format: TickFormat) -> String {
+    match format {
+        TickFormat::Fixed { decimals } => {
+            format!("{value:.precision$}", precision = usize::from(decimals))
+        }
+        TickFormat::Scientific { significant_digits } => {
+            format!(
+                "{:.*e}",
+                significant_digits.saturating_sub(1) as usize,
+                value
+            )
+        }
+    }
+}
+
+fn write_axis_ticks(
+    svg: &mut String,
+    x_range: (f64, f64),
+    y_range: (f64, f64),
+    config: FigureConfig,
+    plot_right: f64,
+    plot_bottom: f64,
+) -> Result<()> {
+    let (xmin, xmax) = x_range;
+    let (ymin, ymax) = y_range;
+    let x0 = MULTI_LEFT;
+    let y0 = MULTI_TOP;
+    let plot_width = plot_right - MULTI_LEFT;
+    let plot_height = plot_bottom - MULTI_TOP;
+    let interval_count = f64::from(config.tick_count - 1);
+    if plot_height / interval_count < 12.0 {
+        return Err(Error::input(
+            "Too many vertical ticks for this figure height; reduce tick count or increase height",
+        ));
+    }
+    for i in 0..config.tick_count {
+        let t = f64::from(i) / interval_count;
+        let x_value = match config.x_scale {
+            AxisScale::Linear => xmin + (xmax - xmin) * t,
+            AxisScale::Log10 => 10f64.powf(xmin + (xmax - xmin) * t),
+        };
+        let y_value = match config.y_scale {
+            AxisScale::Linear => ymin + (ymax - ymin) * t,
+            AxisScale::Log10 => 10f64.powf(ymin + (ymax - ymin) * t),
+        };
+        let x_label = escape_xml(&format_tick(x_value, config.tick_format));
+        let y_label = escape_xml(&format_tick(y_value, config.tick_format));
+        if x_label.chars().count() as f64 * 6.0 + 4.0 > plot_width / interval_count
+            || y_label.chars().count() as f64 * 6.0 > x0 - 12.0
+        {
+            return Err(Error::input(
+                "Axis tick labels do not fit; reduce precision or tick count, or increase figure size",
+            ));
+        }
+        let anchor = if i == 0 {
+            "start"
+        } else if i + 1 == config.tick_count {
+            "end"
+        } else {
+            "middle"
+        };
+        let x = x0 + t * plot_width;
+        let y = plot_bottom - t * plot_height;
         let _ = write!(
             svg,
-            r#"<text x="{}" y="{y}">{label}</text>"#,
-            legend_x + 24.0
+            r##"<path d="M {x:.3} {y0} V {plot_bottom}" stroke="#dddddd"/><path d="M {x0} {y:.3} H {plot_right}" stroke="#dddddd"/><text x="{x:.3}" y="{}" text-anchor="{anchor}" fill="black" font-size="10">{x_label}</text><text x="{}" y="{:.3}" text-anchor="end" fill="black" font-size="10">{y_label}</text>"##,
+            plot_bottom + 16.0,
+            x0 - 8.0,
+            y + 3.0
         );
     }
-    svg.push_str("</g></svg>");
-    Ok(svg)
+    Ok(())
 }
 
 fn write_marker(svg: &mut String, marker: Marker, x: f64, y: f64, size: f64, color: &str) {
@@ -1475,6 +1784,116 @@ mod tests {
     }
 
     #[test]
+    fn configured_log_axes_emit_deterministic_ticks_and_preserve_units() {
+        let series = [FigureSeries::new(
+            "growth",
+            &[(1.0, 1.0), (100.0, 10_000.0)],
+            SeriesStyle::MONOCHROME,
+        )];
+        let chart = line_series_svg_configured(
+            &series,
+            900,
+            520,
+            FigureLabels {
+                title: "Growth curve",
+                x_axis: "Time (s)",
+                y_axis: "Count (items)",
+            },
+            FigureConfig {
+                x_scale: AxisScale::Log10,
+                y_scale: AxisScale::Log10,
+                tick_count: 3,
+                tick_format: TickFormat::Scientific {
+                    significant_digits: 2,
+                },
+                show_legend: true,
+            },
+        )
+        .unwrap();
+        assert!(chart.contains("1.0e0"));
+        assert!(chart.contains("1.0e2"));
+        assert!(chart.contains("Time (s)"));
+        assert!(chart.contains("Count (items)"));
+        assert!(chart.contains("aria-label=\"Legend\""));
+        assert!(chart.contains("stroke=\"#dddddd\""));
+    }
+
+    #[test]
+    fn configured_axes_reject_nonpositive_log_values_and_invalid_controls() {
+        let series = [FigureSeries::new(
+            "data",
+            &[(0.0, 1.0), (2.0, 3.0)],
+            SeriesStyle::MONOCHROME,
+        )];
+        let labels = FigureLabels {
+            title: "Data",
+            x_axis: "x",
+            y_axis: "y",
+        };
+        let log_x = FigureConfig {
+            x_scale: AxisScale::Log10,
+            ..FigureConfig::default()
+        };
+        assert!(line_series_svg_configured(&series, 800, 500, labels, log_x).is_err());
+
+        let positive = [FigureSeries::new(
+            "data",
+            &[(1.0, 1.0), (2.0, 3.0)],
+            SeriesStyle::MONOCHROME,
+        )];
+        assert!(line_series_svg_configured(
+            &positive,
+            800,
+            500,
+            labels,
+            FigureConfig {
+                tick_count: 1,
+                ..FigureConfig::default()
+            }
+        )
+        .is_err());
+        assert!(line_series_svg_configured(
+            &positive,
+            800,
+            500,
+            labels,
+            FigureConfig {
+                tick_format: TickFormat::Fixed { decimals: 9 },
+                ..FigureConfig::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn configured_figure_can_hide_legend_without_losing_accessible_series_description() {
+        let series = [FigureSeries::new(
+            "reference series",
+            &[(0.0, 1.0), (1.0, 2.0)],
+            SeriesStyle::MONOCHROME,
+        )];
+        let chart = scatter_series_svg_configured(
+            &series,
+            600,
+            400,
+            FigureLabels {
+                title: "Unlabelled legend",
+                x_axis: "x (m)",
+                y_axis: "y (m)",
+            },
+            FigureConfig {
+                show_legend: false,
+                ..FigureConfig::default()
+            },
+        )
+        .unwrap();
+        assert!(!chart.contains("aria-label=\"Legend\""));
+        assert!(chart.contains("Series: reference series"));
+        assert!(chart.contains("x (m)"));
+        assert!(chart.contains("y (m)"));
+    }
+
+    #[test]
     fn error_bar_figures_include_estimates_bounds_and_accessible_series_labels() {
         let points_a = [
             ErrorBarPoint {
@@ -1639,6 +2058,29 @@ mod tests {
         let content = String::from_utf8_lossy(&pdf);
         assert!(content.contains("/MediaBox"));
         assert!(!content.contains("/Subtype /Image"));
+
+        let positive_points = [(1.0, 1.0), (10.0, 100.0)];
+        let positive_series = [FigureSeries::new(
+            "Logarithmic",
+            &positive_points,
+            SeriesStyle::MONOCHROME,
+        )];
+        let configured = line_series_pdf_configured(
+            &positive_series,
+            dimensions,
+            fixture_labels(),
+            FigureConfig {
+                x_scale: AxisScale::Log10,
+                y_scale: AxisScale::Log10,
+                tick_count: 3,
+                tick_format: TickFormat::Scientific {
+                    significant_digits: 3,
+                },
+                show_legend: false,
+            },
+        )
+        .unwrap();
+        assert!(configured.starts_with(b"%PDF-"));
 
         let directory = tempfile::tempdir().unwrap();
         let output = directory.path().join("figure.pdf");

@@ -27,10 +27,10 @@
     },
     {
       "operation": "figures",
-      "description": "Labeled multi-series SVG line/scatter and opt-in vector PDF figures with physical dimensions; marker/dash styles; white-background qualitative samples filtered to 3:1 non-text contrast; eight-map palette registry: Crameri batlow/vik/batlowS and Matplotlib viridis/cividis/plasma/inferno/magma, with exact indexed stops, continuous sRGB sampling, and pinned source/license provenance",
+      "description": "Labeled multi-series SVG line/scatter and opt-in vector PDF figures with physical dimensions; marker/dash styles; white-background qualitative samples filtered to 3:1 non-text contrast; eight-map palette registry: Crameri batlow/vik/batlowS and Matplotlib viridis/cividis/plasma/inferno/magma, with exact indexed stops, continuous sRGB sampling, and pinned source/license provenance; configured linear/log10 multi-series axes, deterministic bounded tick counts, fixed/scientific formatting, axis labels with units and optional legend; configured SVG and physical-size PDF share renderer",
       "status": "implemented-unverified",
       "targets": [],
-      "fixture_status": "Palette table hashes, source pin, and license hash checks passed; Rust build/tests pending"
+      "fixture_status": "Added tests for deterministic log ticks, units, nonpositive-value rejection, invalid tick controls and legend suppression; example writes configured SVG/PDF without overwrite; hosted compile/tests/visual inspection pending"
     },
     {
       "operation": "external-consumer",
