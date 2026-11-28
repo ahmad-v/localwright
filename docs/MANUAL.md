@@ -5,9 +5,9 @@ Development source only. Launch the GUI after compiling. Choose an operation, en
 - `settings`: JSON settings parse/save-new.
 - `jobs`: Single background job and cooperative cancellation.
 - `themes`: 20 client-area color presets.
-- `figures`: Labeled multi-series SVG line/scatter exports, licensed scientific palettes and black-only marker/dash style helpers for print-safe figures. The optional `figure-pdf` feature exports generated figures as vector PDF at a bounded physical page size; fonts come from the host system.
+- `figures`: Labeled multi-series SVG line/scatter exports, licensed scientific palettes, marker/dash styles, reproducible linear or log10 axis scales, bounded tick counts, fixed/scientific tick formatting, units in axis labels, and optional legends. Configured SVG and optional physical-dimension vector PDF exports use the same renderer. The PDF font still comes from the host system.
 - `external-consumer`: Independent character-count GUI example.
 
-Limitations: This source increment has not yet been compiled in the current workspace. Only two crates; jobs are cooperative, not hard timeout or process isolation. Theme presets primarily customize client colors; system theme detection, persistent project tabs, icons, localization, complete accessibility and the scientific palette suite remain open. Private engine discovery and process lifecycle hygiene are available, but do not constitute a security sandbox.
+Limitations: Configurable scientific figure controls in this increment have not yet been compiled or visually checked. Logarithmic axes accept only strictly positive values; custom tick locations and colorbars are not provided by this API. Only two crates; jobs are cooperative, not hard timeout or process isolation. Theme presets primarily customize client colors; system theme detection, persistent project tabs, icons, localization and complete accessibility remain open. Private engine discovery and process lifecycle hygiene are available, but do not constitute a security sandbox.
 
 No output overwrite is allowed. No accounts, ads, telemetry or runtime downloads are intended. Do not use this unverified snapshot with valuable or hostile input. Citation and donations are voluntary.
