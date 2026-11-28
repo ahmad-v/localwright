@@ -6,6 +6,8 @@ The built-in Spanish catalog covers common workbench chrome, native file control
 
 Fresh saved workbenches follow the system light/dark preference by default; selecting a theme switches back to an explicit preset. Detection is a startup snapshot: Windows reads the current-user `AppsUseLightTheme` registry value, macOS inspects the global appearance preference, and Linux checks GTK/GNOME settings and common GTK/KDE configuration files. Unknown or malformed settings leave the chosen preset in effect. Older version-1 settings without this preference retain their saved explicit theme. Callers can also use `detect_system_appearance()` and `SystemAppearance` directly. The system preference selects Localwright's Modern Light or Modern Dark palette; it does not observe live theme-change events or promise full native widget styling.
 
+The saved **High-contrast workbench palette** option selects a light or dark high-contrast Iced palette while preserving the user's normal theme choice for when the option is off. It also enables the stronger black/white focus outline and gives toggles opaque, contrasting states. Palette tests cover foreground/background pairs used by normal text, text inputs, pick lists, primary/secondary/success/danger buttons, toggles, input selection, and focus indicators. This is a scoped palette with measured color contrast; it does not certify all widgets, screen-reader support, keyboard focus behavior, or WCAG conformance for an embedding application.
+
 ```toml
 [dependencies]
 localwright-core = "0.1"

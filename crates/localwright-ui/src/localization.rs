@@ -69,6 +69,7 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         "Language" => "Idioma",
         "Show toolbar" => "Mostrar barra de herramientas",
         "High-contrast focus outlines" => "Contornos de foco de alto contraste",
+        "High-contrast workbench palette" => "Paleta de alto contraste del espacio de trabajo",
         "Follow system appearance (detected at launch)" => {
             "Seguir la apariencia del sistema (detectada al iniciar)"
         }
@@ -171,6 +172,10 @@ mod tests {
             ("Rows", "Filas"),
             ("Select row", "Seleccionar fila"),
             ("Data table", "Tabla de datos"),
+            (
+                "High-contrast workbench palette",
+                "Paleta de alto contraste del espacio de trabajo",
+            ),
             (
                 "Follow system appearance (detected at launch)",
                 "Seguir la apariencia del sistema (detectada al iniciar)",
