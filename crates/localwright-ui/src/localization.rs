@@ -69,6 +69,9 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         "Language" => "Idioma",
         "Show toolbar" => "Mostrar barra de herramientas",
         "High-contrast focus outlines" => "Contornos de foco de alto contraste",
+        "Follow system appearance (detected at launch)" => {
+            "Seguir la apariencia del sistema (detectada al iniciar)"
+        }
         "Input path" => "Ruta de entrada",
         "New output path" => "Nueva ruta de salida",
         "Operation parameter" => "Parámetro de operación",
@@ -168,6 +171,10 @@ mod tests {
             ("Rows", "Filas"),
             ("Select row", "Seleccionar fila"),
             ("Data table", "Tabla de datos"),
+            (
+                "Follow system appearance (detected at launch)",
+                "Seguir la apariencia del sistema (detectada al iniciar)",
+            ),
         ] {
             assert_eq!(translate(Language::Spanish, source), expected);
         }

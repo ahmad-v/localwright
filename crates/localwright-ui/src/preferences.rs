@@ -14,6 +14,9 @@ const MAX_BYTES: u64 = 16 * 1024;
 pub(super) struct Preferences {
     schema_version: u32,
     pub theme: String,
+    /// Whether to select the system light/dark baseline detected at startup.
+    #[serde(default = "default_follow_system_appearance")]
+    pub follow_system_appearance: bool,
     /// Interface language identifier (`en` or `es`).
     #[serde(default = "default_language")]
     pub language: String,
@@ -46,11 +49,18 @@ fn default_language() -> String {
     "en".into()
 }
 
+fn default_follow_system_appearance() -> bool {
+    // Older persisted settings are explicit theme choices unless the field is
+    // present. Fresh installations use the requested system default instead.
+    false
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             schema_version: 1,
             theme: "Modern Light".into(),
+            follow_system_appearance: true,
             language: default_language(),
             scale: 100,
             panel_ratio: default_panel_ratio(),
@@ -249,6 +259,29 @@ mod tests {
         assert!(migrated.toolbar_visible);
         assert!(!migrated.enhanced_focus_outlines);
         assert_eq!(migrated.language, "en");
+    }
+
+    #[test]
+    fn persists_system_appearance_preference_and_migrates_older_settings() {
+        assert!(Preferences::default().follow_system_appearance);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("app/workbench.json");
+        let mut prefs = Preferences {
+            follow_system_appearance: true,
+            theme: "Modern Dark".into(),
+            ..Preferences::default()
+        };
+        prefs.save(&path).unwrap();
+        assert!(Preferences::load(&path).unwrap().follow_system_appearance);
+
+        fs::write(
+            &path,
+            br#"{"schema_version":1,"theme":"Modern Dark","scale":100}"#,
+        )
+        .unwrap();
+        prefs = Preferences::load(&path).unwrap();
+        assert!(!prefs.follow_system_appearance);
+        assert_eq!(prefs.theme, "Modern Dark");
     }
 
     #[test]
