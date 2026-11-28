@@ -812,18 +812,27 @@ impl State {
             Message::NewProject => self.add_project(),
             Message::ActivateProject(id) => self.activate_project(id),
             Message::CloseProject(id) => self.close_project(id),
-            Message::Select(v) => self.active_project_mut().selected = v.into(),
+            Message::Select(v) => {
+                let project = self.active_project_mut();
+                project.selected = v.into();
+                project.dataset_page = None;
+            }
             Message::Input(v) => {
                 let project = self.active_project_mut();
                 project.input = v;
                 project.input_selection = None;
+                project.dataset_page = None;
             }
             Message::Output(v) => {
                 let project = self.active_project_mut();
                 project.output = v;
                 project.output_selection = None;
             }
-            Message::Parameter(v) => self.active_project_mut().parameter = v,
+            Message::Parameter(v) => {
+                let project = self.active_project_mut();
+                project.parameter = v;
+                project.dataset_page = None;
+            }
             Message::Edit(a) => self.active_project_mut().editor.perform(a),
             Message::Theme(v) => {
                 self.preferences.theme = v;
@@ -877,6 +886,7 @@ impl State {
             Message::InputPicked(id, path) => {
                 if let Some(project) = self.projects.iter_mut().find(|project| project.id == id) {
                     apply_path_selection(&mut project.input, &mut project.input_selection, path);
+                    project.dataset_page = None;
                 }
             }
             Message::PickOutput => {
@@ -2032,6 +2042,27 @@ mod tests {
                 .map(|workspace| workspace.table.row_count()),
             Some(205)
         );
+    }
+
+    #[test]
+    fn changing_query_inputs_disables_stale_dataset_page_controls() {
+        let mut state = state_for_test();
+        state.active_project_mut().dataset_page = Some(DatasetPage {
+            total_rows: 245,
+            offset: 100,
+            page_size: 50,
+        });
+        let _ = state.update(Message::Parameter(
+            r#"{"filters":[{"column":"score","comparison":"gte","value":"4"}]}"#.into(),
+        ));
+        assert_eq!(state.active_project().dataset_page, None);
+        state.active_project_mut().dataset_page = Some(DatasetPage {
+            total_rows: 245,
+            offset: 100,
+            page_size: 50,
+        });
+        let _ = state.update(Message::Select("other"));
+        assert_eq!(state.active_project().dataset_page, None);
     }
 
     fn luminance(color: Color) -> f32 {
