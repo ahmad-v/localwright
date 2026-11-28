@@ -14,6 +14,9 @@ const MAX_BYTES: u64 = 16 * 1024;
 pub(super) struct Preferences {
     schema_version: u32,
     pub theme: String,
+    /// Interface language identifier (`en` or `es`).
+    #[serde(default = "default_language")]
+    pub language: String,
     pub scale: u16,
     /// Sidebar width as a percentage of the available workspace width.
     #[serde(default = "default_panel_ratio")]
@@ -39,11 +42,16 @@ fn default_toolbar_visible() -> bool {
     true
 }
 
+fn default_language() -> String {
+    "en".into()
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             schema_version: 1,
             theme: "Modern Light".into(),
+            language: default_language(),
             scale: 100,
             panel_ratio: default_panel_ratio(),
             shortcuts: ShortcutRegistry::default(),
@@ -86,6 +94,7 @@ impl Preferences {
     fn validate(&self) -> Result<()> {
         if self.schema_version != 1
             || !THEMES.iter().any(|preset| preset.0 == self.theme)
+            || super::Language::parse(&self.language).is_none()
             || !SCALES.contains(&self.scale)
             || !(20..=70).contains(&self.panel_ratio)
         {
@@ -239,6 +248,22 @@ mod tests {
         let migrated = Preferences::load(&path).unwrap();
         assert!(migrated.toolbar_visible);
         assert!(!migrated.enhanced_focus_outlines);
+        assert_eq!(migrated.language, "en");
+    }
+
+    #[test]
+    fn persists_supported_language_and_rejects_malformed_language_tags() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("app/workbench.json");
+        let mut preferences = Preferences {
+            language: "es-MX".into(),
+            ..Preferences::default()
+        };
+        preferences.save(&path).unwrap();
+        assert_eq!(Preferences::load(&path).unwrap().language, "es-MX");
+
+        preferences.language = "es--MX".into();
+        assert!(preferences.save(&path).is_err());
     }
 
     #[test]

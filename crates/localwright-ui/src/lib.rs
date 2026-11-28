@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod accessibility;
 mod commands;
+mod localization;
 mod preferences;
 mod project_tabs;
 mod session;
@@ -18,6 +19,7 @@ use iced::{
     },
     Border, Color, Element, Length, Subscription, Task, Theme,
 };
+pub use localization::{translate as localize, Language};
 use localwright_core::{Error, ErrorKind, Handler, Job, Operation, Outcome, Request, Result};
 use preferences::{app_preferences_path, Preferences};
 use project_tabs::{PersistedProjectTab, PersistedProjectTabs, MAX_PROJECT_ID, MAX_PROJECT_TABS};
@@ -27,8 +29,8 @@ pub use session::{
 pub use shortcuts::{ShortcutBinding, ShortcutCommand, ShortcutKey, ShortcutRegistry};
 use std::{fmt, path::PathBuf};
 pub use table::{
-    paginated_table, CellValue, SortDirection, TableAction, TableError, TableModel, TableState,
-    MAX_TABLE_COLUMNS, MAX_TABLE_PAGE_SIZE,
+    paginated_table, paginated_table_with_language, CellValue, SortDirection, TableAction,
+    TableError, TableModel, TableState, MAX_TABLE_COLUMNS, MAX_TABLE_PAGE_SIZE,
 };
 
 /// One inspected column shown with a table workspace.
@@ -95,11 +97,11 @@ enum DatasetPageAction {
 }
 
 fn dataset_page_count(page: DatasetPage) -> usize {
-    if page.page_size == 0 {
-        1
-    } else {
-        page.total_rows.saturating_sub(1) / page.page_size + 1
-    }
+    page.total_rows
+        .saturating_sub(1)
+        .checked_div(page.page_size)
+        .unwrap_or(0)
+        .saturating_add(1)
 }
 
 fn dataset_page_offset(page: DatasetPage, action: DatasetPageAction) -> Option<(usize, usize)> {
@@ -407,6 +409,7 @@ impl fmt::Display for OperationChoice {
 }
 
 const SCALES: [u16; 7] = [80, 100, 125, 150, 200, 250, 300];
+const LANGUAGE_OPTIONS: [&str; 2] = ["English", "Español"];
 
 struct State {
     ops: &'static [Operation],
@@ -537,6 +540,7 @@ enum Message {
     Parameter(String),
     Edit(text_editor::Action),
     Theme(String),
+    Language(String),
     Scale(u16),
     ToolbarVisible(bool),
     EnhancedFocusOutlines(bool),
@@ -836,6 +840,10 @@ impl State {
             Message::Edit(a) => self.active_project_mut().editor.perform(a),
             Message::Theme(v) => {
                 self.preferences.theme = v;
+                self.save_preferences();
+            }
+            Message::Language(value) => {
+                self.preferences.language = if value == "Español" { "es" } else { "en" }.into();
                 self.save_preferences();
             }
             Message::Scale(v) => {
@@ -1237,6 +1245,8 @@ impl State {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let language = Language::parse(&self.preferences.language).unwrap_or_default();
+        let tr = |source| localization::translate(language, source);
         let project = self.active_project();
         let status = match &self.preferences_error {
             Some(error) => format!("{}\n{error}", self.status),
@@ -1257,7 +1267,11 @@ impl State {
         let menu_bar = row(CommandMenu::all()
             .iter()
             .copied()
-            .map(|menu| button(menu.label()).on_press(Message::Menu(menu)).into())
+            .map(|menu| {
+                button(tr(menu.label()))
+                    .on_press(Message::Menu(menu))
+                    .into()
+            })
             .collect::<Vec<Element<'_, Message>>>())
         .spacing(4);
         let menu_items = self.active_menu.map(|menu| {
@@ -1265,7 +1279,7 @@ impl State {
                 .iter()
                 .filter(|descriptor| descriptor.menu == menu)
                 .map(|descriptor| {
-                    button(descriptor.label)
+                    button(tr(descriptor.label))
                         .on_press(Message::Command(descriptor.command))
                         .into()
                 })
@@ -1276,7 +1290,7 @@ impl State {
             .iter()
             .filter(|descriptor| descriptor.toolbar)
             .map(|descriptor| -> Element<'_, Message> {
-                let button = button(descriptor.label);
+                let button = button(tr(descriptor.label));
                 match descriptor.command {
                     WorkbenchCommand::Run if self.job.is_none() && selected.is_some() => {
                         button.on_press(Message::Command(descriptor.command)).into()
@@ -1291,31 +1305,39 @@ impl State {
             .collect::<Vec<Element<'_, Message>>>())
         .spacing(8)
         .wrap();
-        let mut project_tabs = row![text("Projects")]
+        let mut project_tabs = row![text(tr("Projects"))]
             .spacing(4)
             .align_y(iced::Alignment::Center);
         for (index, tab) in self.projects.iter().enumerate() {
             let active = tab.id == self.active_project;
             let label = if active {
                 format!(
-                    "{} (selected, {} of {})",
+                    "{} ({} {}, {} {})",
                     tab.title,
+                    tr("selected"),
                     index + 1,
+                    tr("of"),
                     self.projects.len()
                 )
             } else {
-                format!("{} ({} of {})", tab.title, index + 1, self.projects.len())
+                format!(
+                    "{} ({} {} {})",
+                    tab.title,
+                    index + 1,
+                    tr("of"),
+                    self.projects.len()
+                )
             };
             project_tabs =
                 project_tabs.push(button(text(label)).on_press(Message::ActivateProject(tab.id)));
-            let close = button(text(format!("Close project tab {}", tab.title)));
+            let close = button(text(format!("{} {}", tr("Close project tab"), tab.title)));
             project_tabs = project_tabs.push(if self.projects.len() > 1 {
                 close.on_press(Message::CloseProject(tab.id))
             } else {
                 close
             });
         }
-        let add_project = button("New project tab (Ctrl/Command+T)");
+        let add_project = button(text(format!("{} (Ctrl/Command+T)", tr("New project tab"))));
         project_tabs = project_tabs.push(if self.projects.len() < MAX_PROJECT_TABS {
             add_project.on_press(Message::NewProject)
         } else {
@@ -1328,7 +1350,7 @@ impl State {
                         column![
                             row![
                                 row![
-                                    text("Operation"),
+                                    text(tr("Operation")),
                                     pick_list(ops.clone(), selected, |choice| Message::Select(
                                         choice.0.id
                                     ))
@@ -1337,7 +1359,7 @@ impl State {
                                 .spacing(8)
                                 .align_y(iced::Alignment::Center),
                                 row![
-                                    text("Theme"),
+                                    text(tr("Theme")),
                                     pick_list(
                                         themes.clone(),
                                         Some(self.preferences.theme.clone()),
@@ -1348,7 +1370,7 @@ impl State {
                                 .spacing(8)
                                 .align_y(iced::Alignment::Center),
                                 row![
-                                    text("UI scale (%)"),
+                                    text(tr("UI scale (%)")),
                                     pick_list(SCALES, Some(self.preferences.scale), Message::Scale)
                                         .style(picker_style)
                                 ]
@@ -1357,42 +1379,57 @@ impl State {
                             ]
                             .spacing(16)
                             .wrap(),
+                            row![
+                                text(tr("Language")),
+                                pick_list(
+                                    LANGUAGE_OPTIONS,
+                                    Some(if language == Language::Spanish {
+                                        "Español"
+                                    } else {
+                                        "English"
+                                    }),
+                                    |value| Message::Language(value.to_owned())
+                                )
+                                .style(picker_style)
+                            ]
+                            .spacing(8)
+                            .align_y(iced::Alignment::Center),
                             toggler(self.preferences.toolbar_visible)
-                                .label("Show toolbar")
+                                .label(tr("Show toolbar"))
                                 .on_toggle(Message::ToolbarVisible),
                             toggler(self.preferences.enhanced_focus_outlines)
-                                .label("High-contrast focus outlines")
+                                .label(tr("High-contrast focus outlines"))
                                 .on_toggle(Message::EnhancedFocusOutlines),
                             text(hint),
-                            text("Input path"),
+                            text(tr("Input path")),
                             row![
-                                text_input("Path to local input", &project.input)
+                                text_input(tr("Path to local input"), &project.input)
                                     .on_input(Message::Input)
                                     .padding(8)
                                     .style(input_style),
-                                button("Browse…")
+                                button(tr("Browse…"))
                                     .on_press(Message::Command(WorkbenchCommand::OpenInput))
                             ]
                             .spacing(8)
                             .wrap(),
-                            text("New output path"),
+                            text(tr("New output path")),
                             row![
-                                text_input("Output path", &project.output)
+                                text_input(tr("Output path"), &project.output)
                                     .on_input(Message::Output)
                                     .padding(8)
                                     .style(input_style),
-                                button("Save as…")
+                                button(tr("Save as…"))
                                     .on_press(Message::Command(WorkbenchCommand::ChooseOutput))
                             ]
                             .spacing(8)
                             .wrap(),
-                            text("Operation parameter"),
-                            text_input("See operation description", &project.parameter)
+                            text(tr("Operation parameter")),
+                            text_input(tr("See operation description"), &project.parameter)
                                 .on_input(Message::Parameter)
                                 .padding(8)
                                 .style(input_style),
                             row![
-                                text("Run shortcut"),
+                                text(tr("Run shortcut")),
                                 pick_list(
                                     shortcut_keys.clone(),
                                     self.preferences
@@ -1402,7 +1439,7 @@ impl State {
                                     |label| Message::ShortcutKey(ShortcutCommand::Run, label)
                                 )
                                 .style(picker_style),
-                                text("Cancel shortcut"),
+                                text(tr("Cancel shortcut")),
                                 pick_list(
                                     shortcut_keys.clone(),
                                     self.preferences
@@ -1412,7 +1449,7 @@ impl State {
                                     |label| Message::ShortcutKey(ShortcutCommand::Cancel, label)
                                 )
                                 .style(picker_style),
-                                text("Narrow controls shortcut"),
+                                text(tr("Narrow controls shortcut")),
                                 pick_list(
                                     shortcut_keys.clone(),
                                     self.preferences
@@ -1424,7 +1461,7 @@ impl State {
                                     }
                                 )
                                 .style(picker_style),
-                                text("Widen controls shortcut"),
+                                text(tr("Widen controls shortcut")),
                                 pick_list(
                                     shortcut_keys.clone(),
                                     self.preferences
@@ -1436,7 +1473,7 @@ impl State {
                                     }
                                 )
                                 .style(picker_style),
-                                text("New project shortcut"),
+                                text(tr("New project shortcut")),
                                 pick_list(
                                     shortcut_keys.clone(),
                                     self.preferences
@@ -1449,7 +1486,7 @@ impl State {
                                     )
                                 )
                                 .style(picker_style),
-                                text("Close project shortcut"),
+                                text(tr("Close project shortcut")),
                                 pick_list(
                                     shortcut_keys.clone(),
                                     self.preferences
@@ -1476,14 +1513,14 @@ impl State {
                 .into(),
                 WorkspacePane::Workspace => {
                     let mut tabs = row![
-                        button("Results").on_press(Message::WorkspaceTab(WorkspaceTab::Result)),
-                        button("Draft / transcript")
+                        button(tr("Results")).on_press(Message::WorkspaceTab(WorkspaceTab::Result)),
+                        button(tr("Draft / transcript"))
                             .on_press(Message::WorkspaceTab(WorkspaceTab::Draft)),
                     ]
                     .spacing(8);
                     if self.table_workspace_provider.is_some() {
                         tabs = tabs.push(
-                            button("Data table")
+                            button(tr("Data table"))
                                 .on_press(Message::WorkspaceTab(WorkspaceTab::Table)),
                         );
                     }
@@ -1496,9 +1533,9 @@ impl State {
                                         .wrapping(text::Wrapping::WordOrGlyph)
                                         .into()
                                 });
-                            column![text("Result and warnings"), result].spacing(8)
+                            column![text(tr("Result and warnings")), result].spacing(8)
                         }
-                        WorkspaceTab::Draft => column![text("Editable draft / transcript"), {
+                        WorkspaceTab::Draft => column![text(tr("Editable draft / transcript")), {
                             let editor = text_editor(&project.editor).height(Length::Fill).style(
                                 move |theme: &Theme, status: text_editor::Status| {
                                     let mut style = text_editor::default(theme, status);
@@ -1554,21 +1591,25 @@ impl State {
                                         .min(page.total_rows);
                                     content = content.push(
                                         row![
-                                            button("First")
+                                            button(tr("First"))
                                                 .on_press(Message::DatasetPage(DatasetPageAction::First)),
-                                            button("Previous")
+                                            button(tr("Previous"))
                                                 .on_press(Message::DatasetPage(DatasetPageAction::Previous)),
-                                            text(format!(
-                                                "Page {current} of {pages} · rows {}–{} of {}",
+                                        text(format!(
+                                                "{} {current} {} {pages} · {} {}–{} {} {}",
+                                                tr("Page"),
+                                                tr("of"),
+                                                tr("Rows"),
                                                 if page.total_rows == 0 { 0 } else { page.offset + 1 },
                                                 page_end,
+                                                tr("of"),
                                                 page.total_rows
                                             )),
-                                            button("Next")
+                                            button(tr("Next"))
                                                 .on_press(Message::DatasetPage(DatasetPageAction::Next)),
-                                            button("Last")
+                                            button(tr("Last"))
                                                 .on_press(Message::DatasetPage(DatasetPageAction::Last)),
-                                            text("Rows per page"),
+                                            text(tr("Rows per page")),
                                             pick_list(
                                                 [25usize, 50, 100],
                                                 Some(page.page_size),
@@ -1580,24 +1621,25 @@ impl State {
                                     );
                                 }
                                 content
-                                    .push(text("Filter loaded table rows"))
+                                    .push(text(tr("Filter loaded table rows")))
                                     .push(
-                                        text_input("Search values in the loaded table", &project.table_filter)
+                                        text_input(tr("Search values in the loaded table"), &project.table_filter)
                                             .on_input(Message::TableFilter)
                                             .padding(8),
                                     )
-                                    .push(text(format!("{} rows match the loaded page filter", workspace.table.row_count())))
-                                    .push(text("Schema and column metadata"))
+                                    .push(text(format!("{} {}", workspace.table.row_count(), tr("rows match the loaded page filter"))))
+                                    .push(text(tr("Schema and column metadata")))
                                     .push(scrollable(schema).height(Length::Fixed(120.0)))
-                                    .push(paginated_table(
+                                    .push(paginated_table_with_language(
                                         &workspace.table,
                                         &project.table_state,
-                                        Message::TableAction
+                                        Message::TableAction,
+                                        language
                                     ))
                             }
                             None => column![
-                                text("No typed table is available for this result."),
-                                text("Load a supported table and run the Inspect typed table operation."),
+                                text(tr("No typed table is available for this result.")),
+                                text(tr("Load a supported table and run the Inspect typed table operation.")),
                             ]
                             .spacing(8),
                         },

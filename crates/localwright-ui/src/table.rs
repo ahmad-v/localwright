@@ -381,13 +381,30 @@ fn cell<'a, Message: 'a>(value: &CellValue) -> Element<'a, Message> {
 pub fn paginated_table<'a, Message: Clone + 'a>(
     table: &'a TableModel,
     state: &'a TableState,
-    mut on_action: impl FnMut(TableAction) -> Message + 'a,
+    on_action: impl FnMut(TableAction) -> Message + 'a,
 ) -> Element<'a, Message> {
+    paginated_table_with_language(
+        table,
+        state,
+        on_action,
+        crate::localization::Language::English,
+    )
+}
+
+/// Render a bounded table page with the built-in UI chrome translated using
+/// the selected workbench language. Column values and names remain untouched.
+pub fn paginated_table_with_language<'a, Message: Clone + 'a>(
+    table: &'a TableModel,
+    state: &'a TableState,
+    mut on_action: impl FnMut(TableAction) -> Message + 'a,
+    language: crate::localization::Language,
+) -> Element<'a, Message> {
+    let translate = |source| crate::localization::translate(language, source);
     let total_rows = table.row_count();
     let current_page = state.current_page(total_rows);
     let pages = state.page_count(total_rows);
     let range = state.visible_rows(total_rows);
-    let mut header = row![container(text("Row")).width(Length::Fixed(140.0))].spacing(1);
+    let mut header = row![container(text(translate("Row"))).width(Length::Fixed(140.0))].spacing(1);
     for (index, name) in table.headers.iter().enumerate() {
         let label = match state.sort() {
             Some((column, SortDirection::Ascending)) if column == index => format!("{name} ↑"),
@@ -407,9 +424,13 @@ pub fn paginated_table<'a, Message: Clone + 'a>(
     for (absolute_row, values) in table.page(range.clone()) {
         let row_number = absolute_row + 1;
         let row_label = if state.selected_row() == Some(absolute_row) {
-            format!("Row {row_number}, selected")
+            format!(
+                "{} {row_number}, {}",
+                translate("Row"),
+                translate("selected")
+            )
         } else {
-            format!("Select row {row_number}")
+            format!("{} {row_number}", translate("Select row"))
         };
         let mut cells = row![button(text(row_label))
             .width(Length::Fixed(140.0))
@@ -422,14 +443,18 @@ pub fn paginated_table<'a, Message: Clone + 'a>(
     }
     let first = if total_rows == 0 { 0 } else { range.start + 1 };
     let last = range.end;
-    let previous = button(text("Previous page")).on_press_maybe(
+    let previous = button(text(translate("Previous page"))).on_press_maybe(
         (current_page > 0).then(|| on_action(TableAction::PageChanged(current_page - 1))),
     );
-    let next = button(text("Next page")).on_press_maybe(
+    let next = button(text(translate("Next page"))).on_press_maybe(
         (current_page + 1 < pages).then(|| on_action(TableAction::PageChanged(current_page + 1))),
     );
     column![
-        text(format!("Rows {first}–{last} of {total_rows}")),
+        text(format!(
+            "{} {first}–{last} {} {total_rows}",
+            translate("Rows"),
+            translate("of")
+        )),
         scrollable(lines)
             .direction(scrollable::Direction::Both {
                 vertical: scrollable::Scrollbar::default(),
@@ -438,7 +463,12 @@ pub fn paginated_table<'a, Message: Clone + 'a>(
             .height(Length::Fixed(360.0)),
         row![
             previous,
-            text(format!("Page {} of {pages}", current_page + 1)),
+            text(format!(
+                "{} {} {} {pages}",
+                translate("Page"),
+                current_page + 1,
+                translate("of")
+            )),
             next
         ]
         .spacing(12)
