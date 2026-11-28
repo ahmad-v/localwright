@@ -32,6 +32,9 @@ pub(super) struct Preferences {
     /// Whether focused inputs use a 4-pixel black/white contrast outline.
     #[serde(default)]
     pub enhanced_focus_outlines: bool,
+    /// Whether the workbench uses the scoped high-contrast palette override.
+    #[serde(default)]
+    pub high_contrast_mode: bool,
     /// Ordered project-tab metadata and active selection; tab content stays in memory.
     #[serde(default)]
     pub project_tabs: PersistedProjectTabs,
@@ -67,6 +70,7 @@ impl Default for Preferences {
             shortcuts: ShortcutRegistry::default(),
             toolbar_visible: default_toolbar_visible(),
             enhanced_focus_outlines: false,
+            high_contrast_mode: false,
             project_tabs: PersistedProjectTabs::default(),
         }
     }
@@ -282,6 +286,28 @@ mod tests {
         prefs = Preferences::load(&path).unwrap();
         assert!(!prefs.follow_system_appearance);
         assert_eq!(prefs.theme, "Modern Dark");
+    }
+
+    #[test]
+    fn persists_high_contrast_mode_and_defaults_older_files_to_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("app/workbench.json");
+        let preferences = Preferences {
+            high_contrast_mode: true,
+            ..Preferences::default()
+        };
+        preferences.save(&path).unwrap();
+        assert!(Preferences::load(&path).unwrap().high_contrast_mode);
+
+        fs::write(
+            &path,
+            br#"{"schema_version":1,"theme":"Modern Dark","scale":100,"follow_system_appearance":true}"#,
+        )
+        .unwrap();
+        let migrated = Preferences::load(&path).unwrap();
+        assert!(!migrated.high_contrast_mode);
+        assert!(migrated.follow_system_appearance);
+        assert_eq!(migrated.theme, "Modern Dark");
     }
 
     #[test]

@@ -4,9 +4,11 @@
 //! settings are read through standard OS interfaces or configuration files;
 //! no shell is involved and no package or network access is required.
 
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use std::{env, fs, path::PathBuf};
 
 /// The detected system color preference. This selects a Localwright base

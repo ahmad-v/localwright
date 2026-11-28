@@ -14,7 +14,10 @@ pub use appearance::{detect_system_appearance, SystemAppearance};
 pub use commands::{CommandDescriptor, CommandMenu, WorkbenchCommand, COMMAND_REGISTRY};
 use iced::{
     keyboard::{key::Named, Key, Modifiers},
-    theme::Palette,
+    theme::{
+        palette::{Background, Extended, Pair, Secondary},
+        Palette,
+    },
     widget::{
         button, column, container, pane_grid, pick_list, row, scrollable, text, text_editor,
         text_input, toggler,
@@ -222,7 +225,7 @@ pub const THEMES: &[ThemePreset] = &[
         "High Contrast Light",
         [255, 255, 255],
         [0, 0, 0],
-        [0, 0, 140],
+        [0, 0, 80],
     ),
     (
         "High Contrast Dark",
@@ -234,18 +237,115 @@ pub const THEMES: &[ThemePreset] = &[
 fn rgb(c: [u8; 3]) -> Color {
     Color::from_rgb8(c[0], c[1], c[2])
 }
+fn readable_text(background: Color) -> Color {
+    let channels =
+        |color: Color| [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8);
+    let background = channels(background);
+    if contrast_ratio(background, [0, 0, 0]) >= contrast_ratio(background, [255, 255, 255]) {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
 fn preset(name: &str) -> Theme {
     let p = THEMES.iter().find(|p| p.0 == name).unwrap_or(&THEMES[0]);
-    Theme::custom(
-        p.0.to_owned(),
-        Palette {
-            background: rgb(p.1),
-            text: rgb(p.2),
-            primary: rgb(p.3),
-            success: Color::from_rgb8(30, 140, 80),
-            danger: Color::from_rgb8(200, 50, 50),
-        },
-    )
+    let (success, danger) = match p.0 {
+        "High Contrast Light" => ([0, 51, 0], [70, 0, 0]),
+        "High Contrast Dark" => ([130, 255, 130], [255, 205, 205]),
+        _ => ([30, 140, 80], [200, 50, 50]),
+    };
+    let colors = Palette {
+        background: rgb(p.1),
+        text: rgb(p.2),
+        primary: rgb(p.3),
+        success: rgb(success),
+        danger: rgb(danger),
+    };
+    let high_contrast = matches!(p.0, "High Contrast Light" | "High Contrast Dark");
+    Theme::custom_with_fn(p.0.to_owned(), colors, move |palette| {
+        let mut extended = Extended::generate(palette);
+        if high_contrast {
+            let (background, weak, strong, text) = if p.0 == "High Contrast Dark" {
+                (
+                    rgb([0, 0, 0]),
+                    rgb([24, 24, 24]),
+                    Color::WHITE,
+                    Color::WHITE,
+                )
+            } else {
+                (
+                    rgb([255, 255, 255]),
+                    rgb([245, 245, 245]),
+                    Color::BLACK,
+                    Color::BLACK,
+                )
+            };
+            let (selection, selection_text) = if p.0 == "High Contrast Dark" {
+                (rgb([0, 56, 112]), Color::WHITE)
+            } else {
+                (rgb([180, 210, 255]), Color::BLACK)
+            };
+            extended.background = Background {
+                base: Pair::new(background, text),
+                weak: Pair::new(weak, text),
+                strong: Pair::new(strong, text),
+            };
+            extended.primary.weak = Pair::new(selection, selection_text);
+            // Iced uses these semantic pairs for filled primary, success, and
+            // danger controls. Extended::generate chooses text heuristically;
+            // pin both foreground and background here so every status/control
+            // variant keeps strong contrast in the opt-in workbench palette.
+            let primary = palette.primary;
+            let success = palette.success;
+            let danger = palette.danger;
+            extended.primary.base = Pair::new(primary, readable_text(primary));
+            extended.primary.strong = Pair::new(primary, readable_text(primary));
+            extended.success.base = Pair::new(success, readable_text(success));
+            extended.success.weak = Pair::new(success, readable_text(success));
+            extended.success.strong = Pair::new(success, readable_text(success));
+            extended.danger.base = Pair::new(danger, readable_text(danger));
+            extended.danger.weak = Pair::new(danger, readable_text(danger));
+            extended.danger.strong = Pair::new(danger, readable_text(danger));
+            let secondary_pair = Pair::new(weak, text);
+            extended.secondary = Secondary {
+                base: secondary_pair,
+                weak: secondary_pair,
+                strong: secondary_pair,
+            };
+        }
+        extended
+    })
+}
+
+fn effective_theme_name(
+    preferences: &Preferences,
+    system_appearance: Option<SystemAppearance>,
+) -> String {
+    if preferences.high_contrast_mode {
+        let dark = if preferences.follow_system_appearance {
+            system_appearance.is_some_and(|appearance| appearance == SystemAppearance::Dark)
+        } else {
+            THEMES
+                .iter()
+                .find(|preset| preset.0 == preferences.theme)
+                .is_some_and(|preset| {
+                    let [red, green, blue] = preset.1;
+                    f32::from(red) * 0.2126 + f32::from(green) * 0.7152 + f32::from(blue) * 0.0722
+                        < 128.0
+                })
+        };
+        return if dark {
+            "High Contrast Dark".into()
+        } else {
+            "High Contrast Light".into()
+        };
+    }
+    if preferences.follow_system_appearance {
+        if let Some(appearance) = system_appearance {
+            return appearance.theme_name().into();
+        }
+    }
+    preferences.theme.clone()
 }
 
 fn control_border(theme: &Theme, focused: bool, enhanced_focus: bool) -> Border {
@@ -288,6 +388,26 @@ fn control_border(theme: &Theme, focused: bool, enhanced_focus: bool) -> Border 
         },
         color,
     }
+}
+
+fn styled_toggler(theme: &Theme, status: toggler::Status, high_contrast: bool) -> toggler::Style {
+    let mut style = toggler::default(theme, status);
+    if high_contrast {
+        let background = [style.background.r, style.background.g, style.background.b]
+            .map(|channel| (channel * 255.0).round() as u8);
+        let [red, green, blue] = high_contrast_focus_color(background);
+        let boundary = Color::from_rgb8(red, green, blue);
+        if matches!(status, toggler::Status::Disabled) {
+            style.foreground = boundary;
+        } else {
+            style.foreground.a = 1.0;
+        }
+        style.background_border_width = 2.0;
+        style.background_border_color = boundary;
+        style.foreground_border_width = 1.0;
+        style.foreground_border_color = boundary;
+    }
+    style
 }
 
 const MAX_PREVIEW_TABLE_COLUMNS: usize = 256;
@@ -547,6 +667,7 @@ enum Message {
     Scale(u16),
     ToolbarVisible(bool),
     EnhancedFocusOutlines(bool),
+    HighContrastMode(bool),
     FollowSystemAppearance(bool),
     ShortcutKey(ShortcutCommand, String),
     PickInput,
@@ -879,6 +1000,15 @@ impl State {
                     "High-contrast focus outlines enabled".into()
                 } else {
                     "High-contrast focus outlines disabled".into()
+                };
+            }
+            Message::HighContrastMode(enabled) => {
+                self.preferences.high_contrast_mode = enabled;
+                self.save_preferences();
+                self.status = if enabled {
+                    "High-contrast workbench palette enabled".into()
+                } else {
+                    "High-contrast workbench palette disabled".into()
                 };
             }
             Message::ShortcutKey(command, label) => {
@@ -1281,7 +1411,12 @@ impl State {
             self.preferences.theme.clone()
         };
         let shortcut_keys = shortcut_key_labels();
-        let enhanced_focus = self.preferences.enhanced_focus_outlines;
+        let enhanced_focus =
+            self.preferences.enhanced_focus_outlines || self.preferences.high_contrast_mode;
+        let high_contrast_mode = self.preferences.high_contrast_mode;
+        let toggler_style = move |theme: &Theme, status: toggler::Status| {
+            styled_toggler(theme, status, high_contrast_mode)
+        };
         let picker_style = move |theme: &Theme, status: pick_list::Status| {
             styled_picker(theme, status, enhanced_focus)
         };
@@ -1422,13 +1557,20 @@ impl State {
                             .align_y(iced::Alignment::Center),
                             toggler(self.preferences.toolbar_visible)
                                 .label(tr("Show toolbar"))
-                                .on_toggle(Message::ToolbarVisible),
+                                .on_toggle(Message::ToolbarVisible)
+                                .style(toggler_style),
                             toggler(self.preferences.follow_system_appearance)
                                 .label(tr("Follow system appearance (detected at launch)"))
-                                .on_toggle(Message::FollowSystemAppearance),
+                                .on_toggle(Message::FollowSystemAppearance)
+                                .style(toggler_style),
                             toggler(self.preferences.enhanced_focus_outlines)
                                 .label(tr("High-contrast focus outlines"))
-                                .on_toggle(Message::EnhancedFocusOutlines),
+                                .on_toggle(Message::EnhancedFocusOutlines)
+                                .style(toggler_style),
+                            toggler(self.preferences.high_contrast_mode)
+                                .label(tr("High-contrast workbench palette"))
+                                .on_toggle(Message::HighContrastMode)
+                                .style(toggler_style),
                             text(hint),
                             text(tr("Input path")),
                             row![
@@ -1865,16 +2007,7 @@ fn run_workbench(
     panes.resize(split, f32::from(preferences.panel_ratio) / 100.0);
     iced::application(title, State::update, State::view)
         .subscription(State::subscription)
-        .theme(|s: &State| {
-            let theme = if s.preferences.follow_system_appearance {
-                s.system_appearance
-                    .map(SystemAppearance::theme_name)
-                    .unwrap_or(&s.preferences.theme)
-            } else {
-                &s.preferences.theme
-            };
-            preset(theme)
-        })
+        .theme(|s: &State| preset(&effective_theme_name(&s.preferences, s.system_appearance)))
         .scale_factor(|s: &State| f64::from(s.preferences.scale) / 100.0)
         .run_with(move || {
             let (projects, active_project, next_project_id) =
@@ -2077,6 +2210,119 @@ mod tests {
         let _ = state.update(Message::Theme("Modern Light".into()));
         assert!(!state.preferences.follow_system_appearance);
         assert_eq!(state.preferences.theme, "Modern Light");
+    }
+
+    #[test]
+    fn high_contrast_mode_overrides_colors_but_preserves_theme_preference() {
+        let mut preferences = Preferences::default();
+        preferences.theme = "Modern Dark".into();
+        preferences.high_contrast_mode = true;
+        preferences.follow_system_appearance = false;
+        assert_eq!(
+            effective_theme_name(&preferences, None),
+            "High Contrast Dark"
+        );
+        assert_eq!(preferences.theme, "Modern Dark");
+        preferences.follow_system_appearance = true;
+        assert_eq!(
+            effective_theme_name(&preferences, Some(SystemAppearance::Light)),
+            "High Contrast Light"
+        );
+        preferences.high_contrast_mode = false;
+        assert_eq!(
+            effective_theme_name(&preferences, Some(SystemAppearance::Light)),
+            "Modern Light"
+        );
+        preferences.follow_system_appearance = false;
+        preferences.theme = "Graphite".into();
+        assert_eq!(effective_theme_name(&preferences, None), "Graphite");
+    }
+
+    #[test]
+    fn high_contrast_palette_text_and_button_pairs_reach_seven_to_one() {
+        let color = |value: Color| {
+            [value.r, value.g, value.b].map(|channel| (channel * 255.0).round() as u8)
+        };
+        for name in ["High Contrast Light", "High Contrast Dark"] {
+            let theme = preset(name);
+            let palette = theme.extended_palette();
+            let pairs = [
+                palette.background.base,
+                palette.background.weak,
+                palette.background.strong,
+                palette.primary.base,
+                palette.primary.weak,
+                palette.primary.strong,
+                palette.secondary.base,
+                palette.secondary.weak,
+                palette.secondary.strong,
+                palette.success.base,
+                palette.success.weak,
+                palette.success.strong,
+                palette.danger.base,
+                palette.danger.weak,
+                palette.danger.strong,
+            ];
+            for pair in pairs {
+                let ratio = contrast_ratio(color(pair.color), color(pair.text));
+                assert!(
+                    ratio >= 7.0,
+                    "{name}: contrast ratio {ratio:.2} is below 7:1"
+                );
+            }
+            assert!(
+                contrast_ratio(
+                    color(palette.primary.weak.color),
+                    color(palette.primary.weak.text)
+                ) >= 7.0,
+                "{name}: selected-input foreground/background contrast is below 7:1"
+            );
+            assert!(
+                contrast_ratio(
+                    color(palette.background.strong.color),
+                    color(palette.background.strong.text)
+                ) >= 7.0,
+                "{name}: pick-list placeholder foreground/background contrast is below 7:1"
+            );
+            assert!(
+                contrast_ratio(
+                    color(palette.secondary.base.color),
+                    color(palette.secondary.base.text)
+                ) >= 7.0,
+                "{name}: secondary widget foreground/background contrast is below 7:1"
+            );
+            for status in [
+                toggler::Status::Active { is_toggled: false },
+                toggler::Status::Active { is_toggled: true },
+                toggler::Status::Hovered { is_toggled: false },
+                toggler::Status::Hovered { is_toggled: true },
+                toggler::Status::Disabled,
+            ] {
+                let style = styled_toggler(&theme, status, true);
+                assert!(
+                    contrast_ratio(color(style.background), color(style.foreground)) >= 7.0,
+                    "{name}: toggler foreground/background contrast is below 7:1"
+                );
+            }
+            let background = color(palette.background.base.color);
+            assert!(contrast_ratio(high_contrast_focus_color(background), background) >= 7.0);
+        }
+    }
+
+    #[test]
+    fn high_contrast_toggle_persists_without_replacing_selected_theme() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut state = state_for_test();
+        state.preferences_path = Some(directory.path().join("settings/workbench.json"));
+        state.preferences.theme = "Nordic".into();
+        let _ = state.update(Message::HighContrastMode(true));
+        let saved = Preferences::load(state.preferences_path.as_deref().unwrap()).unwrap();
+        assert!(saved.high_contrast_mode);
+        assert_eq!(saved.theme, "Nordic");
+        assert_eq!(
+            effective_theme_name(&saved, Some(SystemAppearance::Dark)),
+            "High Contrast Dark"
+        );
     }
 
     #[test]
