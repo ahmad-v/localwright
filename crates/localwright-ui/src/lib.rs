@@ -61,6 +61,112 @@ pub struct TableWorkspace {
     pub table: TableModel,
 }
 
+/// Current page of a bounded application-side dataset query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatasetPage {
+    /// Number of rows after dataset-wide filtering.
+    pub total_rows: usize,
+    /// Zero-based offset of the first displayed row.
+    pub offset: usize,
+    /// Maximum rows requested for this page.
+    pub page_size: usize,
+}
+
+/// Result returned by a provider that supports query-backed dataset paging.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueryTableWorkspace {
+    /// Bounded, typed rows and schema displayed in the table tab.
+    pub workspace: TableWorkspace,
+    /// Optional dataset-wide query page state for native navigation controls.
+    pub dataset_page: Option<DatasetPage>,
+}
+
+/// Converts an application result into a table plus optional dataset paging state.
+pub type QueryTableWorkspaceProvider =
+    fn(&str) -> std::result::Result<Option<QueryTableWorkspace>, String>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DatasetPageAction {
+    First,
+    Previous,
+    Next,
+    Last,
+    PageSize(usize),
+}
+
+fn dataset_page_count(page: DatasetPage) -> usize {
+    if page.page_size == 0 {
+        1
+    } else {
+        page.total_rows.saturating_sub(1) / page.page_size + 1
+    }
+}
+
+fn dataset_page_offset(page: DatasetPage, action: DatasetPageAction) -> Option<(usize, usize)> {
+    if page.page_size == 0 || page.offset > page.total_rows {
+        return None;
+    }
+    let (size, offset) = match action {
+        DatasetPageAction::First => (page.page_size, 0),
+        DatasetPageAction::Previous => (page.page_size, page.offset.saturating_sub(page.page_size)),
+        DatasetPageAction::Next => (
+            page.page_size,
+            page.offset.saturating_add(page.page_size).min(
+                page.total_rows
+                    .saturating_sub(1)
+                    .checked_div(page.page_size)
+                    .unwrap_or(0)
+                    .saturating_mul(page.page_size),
+            ),
+        ),
+        DatasetPageAction::Last => (
+            page.page_size,
+            page.total_rows
+                .saturating_sub(1)
+                .checked_div(page.page_size)
+                .unwrap_or(0)
+                .saturating_mul(page.page_size),
+        ),
+        DatasetPageAction::PageSize(size) if (1..=100).contains(&size) => {
+            let offset = page.offset / size * size;
+            let last = page
+                .total_rows
+                .saturating_sub(1)
+                .checked_div(size)
+                .unwrap_or(0)
+                .saturating_mul(size);
+            (size, offset.min(last))
+        }
+        DatasetPageAction::PageSize(_) => return None,
+    };
+    Some((offset, size))
+}
+
+fn dataset_query_parameter(parameter: &str, offset: usize, page_size: usize) -> Result<String> {
+    if parameter.len() > 16 * 1024 || !(1..=100).contains(&page_size) {
+        return Err(Error::input("Invalid dataset page query"));
+    }
+    let mut query = if parameter.trim().is_empty() {
+        serde_json::Map::new()
+    } else if parameter.trim_start().starts_with('{') {
+        serde_json::from_str::<serde_json::Value>(parameter)?
+            .as_object()
+            .cloned()
+            .ok_or_else(|| Error::input("Dataset page query must be a JSON object"))?
+    } else {
+        let mut value = serde_json::Map::new();
+        value.insert("worksheet".into(), parameter.into());
+        value
+    };
+    query.insert("offset".into(), serde_json::json!(offset));
+    query.insert("limit".into(), serde_json::json!(page_size));
+    let result = serde_json::to_string(&query)?;
+    if result.len() > 16 * 1024 {
+        return Err(Error::input("Dataset page query exceeds 16 KiB"));
+    }
+    Ok(result)
+}
+
 /// Converts an application result payload into a native table workspace.
 /// Return `Ok(None)` for results that are not table-workspace payloads.
 pub type TableWorkspaceProvider = fn(&str) -> std::result::Result<Option<TableWorkspace>, String>;
@@ -318,6 +424,7 @@ struct State {
     workspace_split: pane_grid::Split,
     active_menu: Option<CommandMenu>,
     table_workspace_provider: Option<TableWorkspaceProvider>,
+    query_table_workspace_provider: Option<QueryTableWorkspaceProvider>,
 }
 
 /// Session-local project state. Each tab owns its independent operation inputs and results.
@@ -334,6 +441,7 @@ struct Project {
     preview: String,
     workspace_tab: WorkspaceTab,
     table_workspace: Option<TableWorkspace>,
+    dataset_page: Option<DatasetPage>,
     table_filter: String,
     table_state: TableState,
 }
@@ -357,6 +465,7 @@ impl Project {
             preview: String::new(),
             workspace_tab: WorkspaceTab::Result,
             table_workspace: None,
+            dataset_page: None,
             table_filter: String::new(),
             table_state: TableState::new(MAX_TABLE_PAGE_SIZE),
         }
@@ -385,6 +494,7 @@ impl Project {
                 WorkspaceView::Draft => WorkspaceTab::Draft,
             },
             table_workspace: None,
+            dataset_page: None,
             table_filter: String::new(),
             table_state: TableState::new(MAX_TABLE_PAGE_SIZE),
         }
@@ -448,6 +558,7 @@ enum Message {
     WorkspaceTab(WorkspaceTab),
     TableFilter(String),
     TableAction(TableAction),
+    DatasetPage(DatasetPageAction),
     Menu(CommandMenu),
     Command(WorkbenchCommand),
 }
@@ -701,18 +812,27 @@ impl State {
             Message::NewProject => self.add_project(),
             Message::ActivateProject(id) => self.activate_project(id),
             Message::CloseProject(id) => self.close_project(id),
-            Message::Select(v) => self.active_project_mut().selected = v.into(),
+            Message::Select(v) => {
+                let project = self.active_project_mut();
+                project.selected = v.into();
+                project.dataset_page = None;
+            }
             Message::Input(v) => {
                 let project = self.active_project_mut();
                 project.input = v;
                 project.input_selection = None;
+                project.dataset_page = None;
             }
             Message::Output(v) => {
                 let project = self.active_project_mut();
                 project.output = v;
                 project.output_selection = None;
             }
-            Message::Parameter(v) => self.active_project_mut().parameter = v,
+            Message::Parameter(v) => {
+                let project = self.active_project_mut();
+                project.parameter = v;
+                project.dataset_page = None;
+            }
             Message::Edit(a) => self.active_project_mut().editor.perform(a),
             Message::Theme(v) => {
                 self.preferences.theme = v;
@@ -766,6 +886,7 @@ impl State {
             Message::InputPicked(id, path) => {
                 if let Some(project) = self.projects.iter_mut().find(|project| project.id == id) {
                     apply_path_selection(&mut project.input, &mut project.input_selection, path);
+                    project.dataset_page = None;
                 }
             }
             Message::PickOutput => {
@@ -931,15 +1052,29 @@ impl State {
                         else {
                             return Task::none();
                         };
-                        let table_workspace = self
-                            .table_workspace_provider
-                            .map(|provider| provider(&o.preview))
-                            .unwrap_or(Ok(None));
+                        let table_workspace = if let Some(provider) =
+                            self.query_table_workspace_provider
+                        {
+                            provider(&o.preview).map(|workspace| {
+                                workspace
+                                    .map(|workspace| (workspace.workspace, workspace.dataset_page))
+                            })
+                        } else {
+                            self.table_workspace_provider
+                                .map(|provider| {
+                                    provider(&o.preview).map(|workspace| {
+                                        workspace.map(|workspace| (workspace, None))
+                                    })
+                                })
+                                .unwrap_or(Ok(None))
+                        };
                         match table_workspace {
                             Ok(workspace) => {
                                 project.table_state = TableState::new(MAX_TABLE_PAGE_SIZE);
                                 project.table_filter.clear();
-                                project.table_workspace = workspace;
+                                project.dataset_page =
+                                    workspace.as_ref().and_then(|(_, page)| *page);
+                                project.table_workspace = workspace.map(|(workspace, _)| workspace);
                                 project.preview = project
                                     .table_workspace
                                     .as_ref()
@@ -948,6 +1083,7 @@ impl State {
                             }
                             Err(error) => {
                                 project.table_workspace = None;
+                                project.dataset_page = None;
                                 project.preview =
                                     format!("Could not prepare the table workspace: {error}");
                                 self.status = "Table workspace unavailable".into();
@@ -1022,6 +1158,32 @@ impl State {
                             }
                         }
                     }
+                }
+            }
+            Message::DatasetPage(action) => {
+                if self.job.is_some() {
+                    return Task::none();
+                }
+                let prepared = {
+                    let project = self.active_project_mut();
+                    let Some(page) = project.dataset_page else {
+                        return Task::none();
+                    };
+                    let Some((offset, page_size)) = dataset_page_offset(page, action) else {
+                        return Task::none();
+                    };
+                    if offset == page.offset && page_size == page.page_size {
+                        return Task::none();
+                    }
+                    dataset_query_parameter(&project.parameter, offset, page_size).map(
+                        |parameter| {
+                            project.parameter = parameter;
+                        },
+                    )
+                };
+                match prepared {
+                    Ok(()) => return self.update(Message::Run),
+                    Err(error) => self.status = error.message,
                 }
             }
             Message::Menu(menu) => {
@@ -1371,23 +1533,67 @@ impl State {
                                     text(details).into()
                                 }))
                                 .spacing(2);
-                                column![
+                                let mut content = column![
                                     text(&workspace.title),
                                     text(&workspace.summary),
-                                    text("Filter loaded preview rows"),
-                                    text_input("Search values in the loaded table", &project.table_filter)
-                                        .on_input(Message::TableFilter)
-                                        .padding(8),
-                                    text(format!("{} rows match the filter", workspace.table.row_count())),
-                                    text("Schema and column metadata"),
-                                    scrollable(schema).height(Length::Fixed(120.0)),
-                                    paginated_table(
+                                ]
+                                .spacing(8);
+                                if let Some(page) = project.dataset_page.filter(|page| {
+                                    (1..=100).contains(&page.page_size)
+                                        && page.offset <= page.total_rows
+                                }) {
+                                    let pages = dataset_page_count(page);
+                                    let current = if page.total_rows == 0 {
+                                        1
+                                    } else {
+                                        page.offset / page.page_size + 1
+                                    };
+                                    let page_end = page
+                                        .offset
+                                        .saturating_add(page.page_size)
+                                        .min(page.total_rows);
+                                    content = content.push(
+                                        row![
+                                            button("First")
+                                                .on_press(Message::DatasetPage(DatasetPageAction::First)),
+                                            button("Previous")
+                                                .on_press(Message::DatasetPage(DatasetPageAction::Previous)),
+                                            text(format!(
+                                                "Page {current} of {pages} · rows {}–{} of {}",
+                                                if page.total_rows == 0 { 0 } else { page.offset + 1 },
+                                                page_end,
+                                                page.total_rows
+                                            )),
+                                            button("Next")
+                                                .on_press(Message::DatasetPage(DatasetPageAction::Next)),
+                                            button("Last")
+                                                .on_press(Message::DatasetPage(DatasetPageAction::Last)),
+                                            text("Rows per page"),
+                                            pick_list(
+                                                [25usize, 50, 100],
+                                                Some(page.page_size),
+                                                |size| Message::DatasetPage(DatasetPageAction::PageSize(size))
+                                            ),
+                                        ]
+                                        .spacing(8)
+                                        .align_y(iced::Alignment::Center),
+                                    );
+                                }
+                                content
+                                    .push(text("Filter loaded table rows"))
+                                    .push(
+                                        text_input("Search values in the loaded table", &project.table_filter)
+                                            .on_input(Message::TableFilter)
+                                            .padding(8),
+                                    )
+                                    .push(text(format!("{} rows match the loaded page filter", workspace.table.row_count())))
+                                    .push(text("Schema and column metadata"))
+                                    .push(scrollable(schema).height(Length::Fixed(120.0)))
+                                    .push(paginated_table(
                                         &workspace.table,
                                         &project.table_state,
                                         Message::TableAction
-                                    ),
-                                ]
-                                .spacing(8)
+                                    ))
                             }
                             None => column![
                                 text("No typed table is available for this result."),
@@ -1489,7 +1695,7 @@ fn styled_input(
 /// handler is responsible for input limits, error handling, and checking for
 /// cancellation. An empty operation list displays the shell without a Run action.
 pub fn run(title: &'static str, ops: &'static [Operation], handler: Handler) -> iced::Result {
-    run_workbench(title, ops, handler, None, None)
+    run_workbench(title, ops, handler, None, None, None)
 }
 
 /// Open the workbench with appearance and workspace preferences saved under a stable application key.
@@ -1505,7 +1711,14 @@ pub fn run_with_saved_appearance(
     ops: &'static [Operation],
     handler: Handler,
 ) -> iced::Result {
-    run_workbench(title, ops, handler, app_preferences_path(app_key), None)
+    run_workbench(
+        title,
+        ops,
+        handler,
+        app_preferences_path(app_key),
+        None,
+        None,
+    )
 }
 
 /// Open the standard workbench with a reusable paginated table workspace.
@@ -1528,6 +1741,28 @@ pub fn run_with_saved_appearance_and_table_workspace(
         handler,
         app_preferences_path(app_key),
         Some(provider),
+        None,
+    )
+}
+
+/// Open the standard workbench with optional query-backed dataset paging.
+/// The provider returns a bounded table workspace and its source-dataset page
+/// metadata. Paging updates `offset` and `limit` in the project's JSON
+/// operation parameter, retains other query fields, and reruns the handler.
+pub fn run_with_saved_appearance_and_query_table_workspace(
+    title: &'static str,
+    app_key: &'static str,
+    ops: &'static [Operation],
+    handler: Handler,
+    provider: QueryTableWorkspaceProvider,
+) -> iced::Result {
+    run_workbench(
+        title,
+        ops,
+        handler,
+        app_preferences_path(app_key),
+        None,
+        Some(provider),
     )
 }
 
@@ -1537,6 +1772,7 @@ fn run_workbench(
     handler: Handler,
     preferences_path: Option<PathBuf>,
     table_workspace_provider: Option<TableWorkspaceProvider>,
+    query_table_workspace_provider: Option<QueryTableWorkspaceProvider>,
 ) -> iced::Result {
     let (preferences, preferences_error) = match preferences_path.as_deref().map(Preferences::load)
     {
@@ -1590,6 +1826,7 @@ fn run_workbench(
                     workspace_split: split,
                     active_menu: None,
                     table_workspace_provider,
+                    query_table_workspace_provider,
                 },
                 Task::none(),
             )
@@ -1599,6 +1836,73 @@ fn run_workbench(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dataset_paging_controls_preserve_query_and_bound_pages() {
+        let page = DatasetPage {
+            total_rows: 245,
+            offset: 100,
+            page_size: 50,
+        };
+        assert_eq!(dataset_page_count(page), 5);
+        assert_eq!(
+            dataset_page_offset(page, DatasetPageAction::First),
+            Some((0, 50))
+        );
+        assert_eq!(
+            dataset_page_offset(page, DatasetPageAction::Previous),
+            Some((50, 50))
+        );
+        assert_eq!(
+            dataset_page_offset(page, DatasetPageAction::Next),
+            Some((150, 50))
+        );
+        assert_eq!(
+            dataset_page_offset(page, DatasetPageAction::Last),
+            Some((200, 50))
+        );
+        assert_eq!(
+            dataset_page_offset(
+                DatasetPage {
+                    offset: 200,
+                    ..page
+                },
+                DatasetPageAction::Next
+            ),
+            Some((200, 50))
+        );
+        assert_eq!(
+            dataset_page_offset(
+                DatasetPage {
+                    total_rows: 0,
+                    offset: 0,
+                    page_size: 100,
+                },
+                DatasetPageAction::Last
+            ),
+            Some((0, 100))
+        );
+        assert_eq!(
+            dataset_page_offset(page, DatasetPageAction::PageSize(100)),
+            Some((100, 100))
+        );
+        assert!(dataset_page_offset(page, DatasetPageAction::PageSize(101)).is_none());
+
+        let parameter = dataset_query_parameter(
+            r#"{"filters":[{"column":"score","comparison":"gte","value":"2"}],"sort":{"column":"date","descending":true},"offset":0}"#,
+            150,
+            50,
+        )
+        .unwrap();
+        let query: serde_json::Value = serde_json::from_str(&parameter).unwrap();
+        assert_eq!(query["filters"][0]["column"], "score");
+        assert_eq!(query["sort"]["descending"].as_bool(), Some(true));
+        assert_eq!(query["offset"], 150);
+        assert_eq!(query["limit"], 50);
+        let worksheet = dataset_query_parameter("Data", 25, 25).unwrap();
+        let worksheet: serde_json::Value = serde_json::from_str(&worksheet).unwrap();
+        assert_eq!(worksheet["worksheet"], "Data");
+    }
 
     fn sample_table_workspace(
         _payload: &str,
@@ -1632,6 +1936,21 @@ mod tests {
         }))
     }
 
+    fn sample_query_table_workspace(
+        payload: &str,
+    ) -> std::result::Result<Option<QueryTableWorkspace>, String> {
+        sample_table_workspace(payload).map(|workspace| {
+            workspace.map(|workspace| QueryTableWorkspace {
+                workspace,
+                dataset_page: Some(DatasetPage {
+                    total_rows: 245,
+                    offset: 100,
+                    page_size: 50,
+                }),
+            })
+        })
+    }
+
     fn state_for_test() -> State {
         let ops = &[Operation {
             id: "test",
@@ -1662,6 +1981,7 @@ mod tests {
             workspace_split,
             active_menu: None,
             table_workspace_provider: None,
+            query_table_workspace_provider: None,
         }
     }
 
@@ -1699,6 +2019,50 @@ mod tests {
             state.active_project().table_state.sort(),
             Some((0, SortDirection::Ascending))
         );
+    }
+
+    #[test]
+    fn query_table_provider_attaches_dataset_navigation_state() {
+        let mut state = state_for_test();
+        state.query_table_workspace_provider = Some(sample_query_table_workspace);
+        let _ = state.update(Message::Done(1, Ok(Outcome::default())));
+        let project = state.active_project();
+        assert_eq!(
+            project.dataset_page,
+            Some(DatasetPage {
+                total_rows: 245,
+                offset: 100,
+                page_size: 50,
+            })
+        );
+        assert_eq!(
+            project
+                .table_workspace
+                .as_ref()
+                .map(|workspace| workspace.table.row_count()),
+            Some(205)
+        );
+    }
+
+    #[test]
+    fn changing_query_inputs_disables_stale_dataset_page_controls() {
+        let mut state = state_for_test();
+        state.active_project_mut().dataset_page = Some(DatasetPage {
+            total_rows: 245,
+            offset: 100,
+            page_size: 50,
+        });
+        let _ = state.update(Message::Parameter(
+            r#"{"filters":[{"column":"score","comparison":"gte","value":"4"}]}"#.into(),
+        ));
+        assert_eq!(state.active_project().dataset_page, None);
+        state.active_project_mut().dataset_page = Some(DatasetPage {
+            total_rows: 245,
+            offset: 100,
+            page_size: 50,
+        });
+        let _ = state.update(Message::Select("other"));
+        assert_eq!(state.active_project().dataset_page, None);
     }
 
     fn luminance(color: Color) -> f32 {
