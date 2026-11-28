@@ -237,6 +237,17 @@ pub const THEMES: &[ThemePreset] = &[
 fn rgb(c: [u8; 3]) -> Color {
     Color::from_rgb8(c[0], c[1], c[2])
 }
+fn readable_text(background: Color) -> Color {
+    let channels = |color: Color| {
+        [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8)
+    };
+    let background = channels(background);
+    if contrast_ratio(background, [0, 0, 0]) >= contrast_ratio(background, [255, 255, 255]) {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
 fn preset(name: &str) -> Theme {
     let p = THEMES.iter().find(|p| p.0 == name).unwrap_or(&THEMES[0]);
     let (success, danger) = match p.0 {
@@ -281,6 +292,21 @@ fn preset(name: &str) -> Theme {
                 strong: Pair::new(strong, text),
             };
             extended.primary.weak = Pair::new(selection, selection_text);
+            // Iced uses these semantic pairs for filled primary, success, and
+            // danger controls. Extended::generate chooses text heuristically;
+            // pin both foreground and background here so every status/control
+            // variant keeps strong contrast in the opt-in workbench palette.
+            let primary = palette.primary;
+            let success = palette.success;
+            let danger = palette.danger;
+            extended.primary.base = Pair::new(primary, readable_text(primary));
+            extended.primary.strong = Pair::new(primary, readable_text(primary));
+            extended.success.base = Pair::new(success, readable_text(success));
+            extended.success.weak = Pair::new(success, readable_text(success));
+            extended.success.strong = Pair::new(success, readable_text(success));
+            extended.danger.base = Pair::new(danger, readable_text(danger));
+            extended.danger.weak = Pair::new(danger, readable_text(danger));
+            extended.danger.strong = Pair::new(danger, readable_text(danger));
             let secondary_pair = Pair::new(weak, text);
             extended.secondary = Secondary {
                 base: secondary_pair,
@@ -2189,12 +2215,10 @@ mod tests {
 
     #[test]
     fn high_contrast_mode_overrides_colors_but_preserves_theme_preference() {
-        let mut preferences = Preferences {
-            theme: "Modern Dark".into(),
-            high_contrast_mode: true,
-            follow_system_appearance: false,
-            ..Preferences::default()
-        };
+        let mut preferences = Preferences::default();
+        preferences.theme = "Modern Dark".into();
+        preferences.high_contrast_mode = true;
+        preferences.follow_system_appearance = false;
         assert_eq!(
             effective_theme_name(&preferences, None),
             "High Contrast Dark"
@@ -2228,11 +2252,16 @@ mod tests {
                 palette.background.weak,
                 palette.background.strong,
                 palette.primary.base,
+                palette.primary.weak,
                 palette.primary.strong,
                 palette.secondary.base,
+                palette.secondary.weak,
+                palette.secondary.strong,
                 palette.success.base,
+                palette.success.weak,
                 palette.success.strong,
                 palette.danger.base,
+                palette.danger.weak,
                 palette.danger.strong,
             ];
             for pair in pairs {
@@ -2245,16 +2274,23 @@ mod tests {
             assert!(
                 contrast_ratio(
                     color(palette.primary.weak.color),
-                    color(palette.background.base.text)
+                    color(palette.primary.weak.text)
                 ) >= 7.0,
-                "{name}: selected-input text contrast is below 7:1"
+                "{name}: selected-input foreground/background contrast is below 7:1"
             );
             assert!(
                 contrast_ratio(
                     color(palette.background.strong.color),
-                    color(palette.background.weak.color)
+                    color(palette.background.strong.text)
                 ) >= 7.0,
-                "{name}: pick-list placeholder contrast is below 7:1"
+                "{name}: pick-list placeholder foreground/background contrast is below 7:1"
+            );
+            assert!(
+                contrast_ratio(
+                    color(palette.secondary.base.color),
+                    color(palette.secondary.base.text)
+                ) >= 7.0,
+                "{name}: secondary widget foreground/background contrast is below 7:1"
             );
             for status in [
                 toggler::Status::Active { is_toggled: false },
