@@ -158,8 +158,8 @@ impl Default for FigureConfig {
         Self {
             x_scale: AxisScale::Linear,
             y_scale: AxisScale::Linear,
-            tick_count: 5,
-            tick_format: TickFormat::Fixed { decimals: 3 },
+            tick_count: 4,
+            tick_format: TickFormat::Fixed { decimals: 2 },
             show_legend: true,
         }
     }
@@ -1085,7 +1085,7 @@ fn multi_series_svg(
         config,
         plot_right,
         plot_bottom,
-    );
+    )?;
     let _ = write!(
         svg,
         r#"<text x="{}" y="{}" text-anchor="middle" font-size="12">{x_axis}</text><text x="16" y="{}" transform="rotate(-90 16 {})" text-anchor="middle" font-size="12">{y_axis}</text></g>"#,
@@ -1180,7 +1180,9 @@ fn axis_bounds(minimum: f64, maximum: f64, scale: AxisScale) -> Result<(f64, f64
 
 fn format_tick(value: f64, format: TickFormat) -> String {
     match format {
-        TickFormat::Fixed { decimals } => format!("{value:.decimals$}"),
+        TickFormat::Fixed { decimals } => {
+            format!("{value:.precision$}", precision = usize::from(decimals))
+        }
         TickFormat::Scientific { significant_digits } => {
             format!(
                 "{:.*e}",
@@ -1200,13 +1202,19 @@ fn write_axis_ticks(
     config: FigureConfig,
     plot_right: f64,
     plot_bottom: f64,
-) {
+) -> Result<()> {
     let x0 = MULTI_LEFT;
     let y0 = MULTI_TOP;
     let plot_width = plot_right - MULTI_LEFT;
     let plot_height = plot_bottom - MULTI_TOP;
+    let interval_count = f64::from(config.tick_count - 1);
+    if plot_height / interval_count < 12.0 {
+        return Err(Error::input(
+            "Too many vertical ticks for this figure height; reduce tick count or increase height",
+        ));
+    }
     for i in 0..config.tick_count {
-        let t = f64::from(i) / f64::from(config.tick_count - 1);
+        let t = f64::from(i) / interval_count;
         let x_value = match config.x_scale {
             AxisScale::Linear => xmin + (xmax - xmin) * t,
             AxisScale::Log10 => 10f64.powf(xmin + (xmax - xmin) * t),
@@ -1215,18 +1223,33 @@ fn write_axis_ticks(
             AxisScale::Linear => ymin + (ymax - ymin) * t,
             AxisScale::Log10 => 10f64.powf(ymin + (ymax - ymin) * t),
         };
-        let x = x0 + t * plot_width;
-        let y = plot_bottom - t * plot_height;
         let x_label = escape_xml(&format_tick(x_value, config.tick_format));
         let y_label = escape_xml(&format_tick(y_value, config.tick_format));
+        if x_label.chars().count() as f64 * 6.0 + 4.0 > plot_width / interval_count
+            || y_label.chars().count() as f64 * 6.0 > x0 - 12.0
+        {
+            return Err(Error::input(
+                "Axis tick labels do not fit; reduce precision or tick count, or increase figure size",
+            ));
+        }
+        let anchor = if i == 0 {
+            "start"
+        } else if i + 1 == config.tick_count {
+            "end"
+        } else {
+            "middle"
+        };
+        let x = x0 + t * plot_width;
+        let y = plot_bottom - t * plot_height;
         let _ = write!(
             svg,
-            r##"<path d="M {x:.3} {y0} V {plot_bottom}" stroke="#dddddd"/><path d="M {x0} {y:.3} H {plot_right}" stroke="#dddddd"/><text x="{x:.3}" y="{}" text-anchor="middle" fill="black" font-size="10">{x_label}</text><text x="{}" y="{:.3}" text-anchor="end" fill="black" font-size="10">{y_label}</text>"##,
+            r##"<path d="M {x:.3} {y0} V {plot_bottom}" stroke="#dddddd"/><path d="M {x0} {y:.3} H {plot_right}" stroke="#dddddd"/><text x="{x:.3}" y="{}" text-anchor="{anchor}" fill="black" font-size="10">{x_label}</text><text x="{}" y="{:.3}" text-anchor="end" fill="black" font-size="10">{y_label}</text>"##,
             plot_bottom + 16.0,
             x0 - 8.0,
             y + 3.0
         );
     }
+    Ok(())
 }
 
 fn write_marker(svg: &mut String, marker: Marker, x: f64, y: f64, size: f64, color: &str) {
@@ -1789,8 +1812,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(chart.contains("1.00e0"));
-        assert!(chart.contains("1.00e2"));
+        assert!(chart.contains("1.0e0"));
+        assert!(chart.contains("1.0e2"));
         assert!(chart.contains("Time (s)"));
         assert!(chart.contains("Count (items)"));
         assert!(chart.contains("aria-label=\"Legend\""));
