@@ -84,6 +84,33 @@ impl<'a> FigureSeries<'a> {
     }
 }
 
+/// One estimate with finite lower and upper uncertainty bounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ErrorBarPoint {
+    pub x: f64,
+    pub estimate: f64,
+    pub lower: f64,
+    pub upper: f64,
+}
+
+/// One named uncertainty series rendered with a marker and vertical error bars.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ErrorBarSeries<'a> {
+    pub label: &'a str,
+    pub points: &'a [ErrorBarPoint],
+    pub style: SeriesStyle,
+}
+
+impl<'a> ErrorBarSeries<'a> {
+    pub const fn new(label: &'a str, points: &'a [ErrorBarPoint], style: SeriesStyle) -> Self {
+        Self {
+            label,
+            points,
+            style,
+        }
+    }
+}
+
 /// Descriptive labels rendered into a scientific figure's visible title and axes.
 /// Text is bounded and escaped before it is inserted into SVG markup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,6 +312,168 @@ pub fn scatter_series_svg_labeled(
     multi_series_svg(series, width, height, PlotKind::Scatter, labels.validate()?)
 }
 
+/// Render point estimates and vertical uncertainty intervals on shared axes.
+/// Bounds participate in autoscaling, and every estimate must lie within its
+/// finite interval. Error bars use color and marker together for accessibility.
+pub fn error_bar_series_svg_labeled(
+    series: &[ErrorBarSeries<'_>],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+) -> Result<String> {
+    if series.is_empty()
+        || series.len() > MAX_FIGURE_SERIES
+        || !(400..=4000).contains(&width)
+        || !(200..=4000).contains(&height)
+    {
+        return Err(Error::input("Invalid error-bar figure count or dimensions"));
+    }
+    let mut point_count = 0usize;
+    let (mut xmin, mut xmax, mut ymin, mut ymax) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for (index, entry) in series.iter().enumerate() {
+        if entry.label.is_empty()
+            || entry.label.chars().count() > 80
+            || entry.label.chars().any(char::is_control)
+            || series[..index]
+                .iter()
+                .any(|prior| prior.label == entry.label)
+            || entry.points.is_empty()
+        {
+            return Err(Error::input(
+                "Each error-bar series needs a unique printable label and points",
+            ));
+        }
+        entry.style.validate()?;
+        point_count = point_count
+            .checked_add(entry.points.len())
+            .filter(|&count| count <= MAX_SERIES_POINTS)
+            .ok_or_else(|| Error::input("Error-bar figure exceeds 10,000 total points"))?;
+        for point in entry.points {
+            if !point.x.is_finite()
+                || !point.estimate.is_finite()
+                || !point.lower.is_finite()
+                || !point.upper.is_finite()
+                || point.lower > point.estimate
+                || point.estimate > point.upper
+            {
+                return Err(Error::input(
+                    "Error-bar values must be finite and contain each estimate",
+                ));
+            }
+            xmin = xmin.min(point.x);
+            xmax = xmax.max(point.x);
+            ymin = ymin.min(point.lower);
+            ymax = ymax.max(point.upper);
+        }
+    }
+    if xmin == xmax || ymin == ymax || !(xmax - xmin).is_finite() || !(ymax - ymin).is_finite() {
+        return Err(Error::input(
+            "Error-bar axes need nonconstant finite ranges",
+        ));
+    }
+    let labels = labels.validate()?;
+    let (w, h) = (f64::from(width), f64::from(height));
+    let plot_right = w - MULTI_RIGHT;
+    let plot_bottom = h - MULTI_BOTTOM;
+    let plot_width = plot_right - MULTI_LEFT;
+    let plot_height = plot_bottom - MULTI_TOP;
+    if plot_width < 100.0 || plot_height < series.len() as f64 * MULTI_LEGEND_ROW {
+        return Err(Error::input(
+            "Figure is too small for axes and error-bar legend",
+        ));
+    }
+    let title = escape_xml(labels.title);
+    let x_axis = escape_xml(labels.x_axis);
+    let y_axis = escape_xml(labels.y_axis);
+    let description = series
+        .iter()
+        .map(|entry| escape_xml(entry.label))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img"><title>{title}</title><desc>{title}; X axis: {x_axis}; Y axis: {y_axis}; Series: {description}; vertical bars show supplied lower and upper bounds</desc><rect width="100%" height="100%" fill="white"/><g stroke="black" fill="none"><path d="M {MULTI_LEFT} {MULTI_TOP} V {plot_bottom} H {plot_right}"/></g>"#
+    );
+    let _ = write!(
+        svg,
+        r#"<g fill="black" font-family="sans-serif"><text x="{}" y="22" text-anchor="middle" font-size="14">{title}</text>"#,
+        (MULTI_LEFT + plot_right) / 2.0
+    );
+    const CAP: f64 = 4.0;
+    for entry in series {
+        for point in entry.points {
+            let px = MULTI_LEFT + (point.x - xmin) / (xmax - xmin) * plot_width;
+            let y_px = |value: f64| plot_bottom - (value - ymin) / (ymax - ymin) * plot_height;
+            let low = y_px(point.lower);
+            let high = y_px(point.upper);
+            let estimate = y_px(point.estimate);
+            let _ = write!(
+                svg,
+                r#"<g stroke="{}" fill="none" stroke-width="1.5"><path d="M {px:.3} {high:.3} V {low:.3} M {:.3} {high:.3} H {:.3} M {:.3} {low:.3} H {:.3}"/></g>"#,
+                entry.style.color,
+                px - CAP,
+                px + CAP,
+                px - CAP,
+                px + CAP
+            );
+            write_marker(
+                &mut svg,
+                entry.style.marker,
+                px,
+                estimate,
+                3.0,
+                entry.style.color,
+            );
+        }
+    }
+    let _ = write!(
+        svg,
+        r#"<text x="{MULTI_LEFT}" y="{}">{xmin:.4}</text><text x="{plot_right}" y="{}" text-anchor="end">{xmax:.4}</text><text x="{}" y="{}" text-anchor="end">{ymax:.4}</text><text x="{}" y="{}" text-anchor="end">{ymin:.4}</text>"#,
+        h - 44.0,
+        h - 44.0,
+        MULTI_LEFT - 8.0,
+        MULTI_TOP + 4.0,
+        MULTI_LEFT - 8.0,
+        plot_bottom
+    );
+    let _ = write!(
+        svg,
+        r#"<text x="{}" y="{}" text-anchor="middle" font-size="12">{x_axis}</text><text x="16" y="{}" transform="rotate(-90 16 {})" text-anchor="middle" font-size="12">{y_axis}</text></g>"#,
+        (MULTI_LEFT + plot_right) / 2.0,
+        h - 10.0,
+        (MULTI_TOP + plot_bottom) / 2.0,
+        (MULTI_TOP + plot_bottom) / 2.0
+    );
+    let legend_x = plot_right + 14.0;
+    svg.push_str(r#"<g role="group" aria-label="Legend" fill="black" font-family="sans-serif" font-size="11">"#);
+    for (index, entry) in series.iter().enumerate() {
+        let y = MULTI_TOP + 13.0 + index as f64 * MULTI_LEGEND_ROW;
+        write_marker(
+            &mut svg,
+            entry.style.marker,
+            legend_x + 8.0,
+            y - 4.0,
+            3.0,
+            entry.style.color,
+        );
+        let label = escape_xml(entry.label);
+        let _ = write!(
+            svg,
+            r#"<path d="M {legend_x} {line_top} V {line_bottom}" fill="none" stroke="{}"/><text x="{}" y="{y}">{label}</text>"#,
+            entry.style.color,
+            legend_x + 24.0,
+            line_top = y - 10.0,
+            line_bottom = y + 2.0
+        );
+    }
+    svg.push_str("</g></svg>");
+    Ok(svg)
+}
+
 /// Export a labeled scatter figure to a new SVG path without overwriting an existing file.
 pub fn export_scatter_svg_labeled(
     path: &Path,
@@ -343,6 +532,20 @@ pub fn export_scatter_series_svg_labeled(
     )
 }
 
+/// Export uncertainty intervals to a new labeled SVG without overwriting files.
+pub fn export_error_bar_series_svg_labeled(
+    path: &Path,
+    series: &[ErrorBarSeries<'_>],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+) -> Result<()> {
+    write_bytes(
+        path,
+        error_bar_series_svg_labeled(series, width, height, labels)?.as_bytes(),
+    )
+}
+
 /// Render a labeled scatter figure to a vector PDF buffer at physical page
 /// dimensions. Its SVG input is produced by the same renderer as SVG export.
 #[cfg(feature = "figure-pdf")]
@@ -395,6 +598,18 @@ pub fn scatter_series_pdf(
     svg_to_pdf(&svg)
 }
 
+/// Render labeled uncertainty intervals as vector PDF at physical dimensions.
+#[cfg(feature = "figure-pdf")]
+pub fn error_bar_series_pdf(
+    series: &[ErrorBarSeries<'_>],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+) -> Result<Vec<u8>> {
+    let (width, height) = dimensions.css_pixels()?;
+    let svg = error_bar_series_svg_labeled(series, width, height, labels)?;
+    svg_to_pdf(&svg)
+}
+
 /// Export a labeled multi-series line figure as a new vector PDF file.
 #[cfg(feature = "figure-pdf")]
 pub fn export_line_series_pdf(
@@ -415,6 +630,17 @@ pub fn export_scatter_series_pdf(
     labels: FigureLabels<'_>,
 ) -> Result<()> {
     write_bytes(path, &scatter_series_pdf(series, dimensions, labels)?)
+}
+
+/// Export labeled uncertainty intervals as a new vector PDF file.
+#[cfg(feature = "figure-pdf")]
+pub fn export_error_bar_series_pdf(
+    path: &Path,
+    series: &[ErrorBarSeries<'_>],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+) -> Result<()> {
+    write_bytes(path, &error_bar_series_pdf(series, dimensions, labels)?)
 }
 
 #[cfg(feature = "figure-pdf")]
@@ -1249,6 +1475,131 @@ mod tests {
     }
 
     #[test]
+    fn error_bar_figures_include_estimates_bounds_and_accessible_series_labels() {
+        let points_a = [
+            ErrorBarPoint {
+                x: 0.0,
+                estimate: 1.0,
+                lower: 0.5,
+                upper: 1.8,
+            },
+            ErrorBarPoint {
+                x: 1.0,
+                estimate: 2.0,
+                lower: 1.4,
+                upper: 2.6,
+            },
+        ];
+        let points_b = [
+            ErrorBarPoint {
+                x: 0.0,
+                estimate: 1.4,
+                lower: 1.0,
+                upper: 1.9,
+            },
+            ErrorBarPoint {
+                x: 1.0,
+                estimate: 2.4,
+                lower: 1.8,
+                upper: 3.2,
+            },
+        ];
+        let palette = palette("batlowS").unwrap();
+        let series = [
+            ErrorBarSeries::new(
+                "Control",
+                &points_a,
+                palette.series_style(0, Marker::Circle, false).unwrap(),
+            ),
+            ErrorBarSeries::new(
+                "Treatment <A>",
+                &points_b,
+                palette.series_style(1, Marker::Triangle, true).unwrap(),
+            ),
+        ];
+        let svg = error_bar_series_svg_labeled(&series, 800, 600, fixture_labels()).unwrap();
+        assert!(svg.contains("vertical bars show supplied lower and upper bounds"));
+        assert!(svg.contains("Treatment &lt;A&gt;</text>"));
+        assert!(svg.contains("role=\"group\" aria-label=\"Legend\""));
+        assert_eq!(svg.matches("<g stroke=\"#").count(), 4);
+        assert!(svg.contains("<circle"));
+        assert!(svg.contains("<path d=\"M 72"));
+
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("uncertainty.svg");
+        export_error_bar_series_svg_labeled(&output, &series, 800, 600, fixture_labels()).unwrap();
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), svg);
+        assert!(
+            export_error_bar_series_svg_labeled(&output, &series, 800, 600, fixture_labels())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn error_bar_figures_reject_invalid_intervals_ranges_labels_and_point_budgets() {
+        let style = SeriesStyle::MONOCHROME;
+        let labels = fixture_labels();
+        let valid = [
+            ErrorBarPoint {
+                x: 0.0,
+                estimate: 1.0,
+                lower: 0.5,
+                upper: 1.5,
+            },
+            ErrorBarPoint {
+                x: 1.0,
+                estimate: 2.0,
+                lower: 1.5,
+                upper: 2.5,
+            },
+        ];
+        assert!(error_bar_series_svg_labeled(&[], 800, 600, labels).is_err());
+        assert!(error_bar_series_svg_labeled(
+            &[ErrorBarSeries::new("x", &valid, style)],
+            320,
+            600,
+            labels
+        )
+        .is_err());
+        let invalid = [ErrorBarPoint {
+            x: 0.0,
+            estimate: 2.0,
+            lower: 1.0,
+            upper: 1.5,
+        }];
+        let varying = [ErrorBarPoint {
+            x: 1.0,
+            estimate: 2.0,
+            lower: 1.0,
+            upper: 3.0,
+        }];
+        assert!(error_bar_series_svg_labeled(
+            &[ErrorBarSeries::new("bad", &invalid, style)],
+            800,
+            600,
+            labels
+        )
+        .is_err());
+        assert!(error_bar_series_svg_labeled(
+            &[ErrorBarSeries::new("constant x", &varying, style)],
+            800,
+            600,
+            labels
+        )
+        .is_err());
+        let bad_label = [ErrorBarSeries::new("line\nbreak", &valid, style)];
+        assert!(error_bar_series_svg_labeled(&bad_label, 800, 600, labels).is_err());
+        let duplicate = [ErrorBarSeries::new("same", &valid, style); 2];
+        assert!(error_bar_series_svg_labeled(&duplicate, 800, 600, labels).is_err());
+        let mut oversized = vec![valid[0]; MAX_SERIES_POINTS + 1];
+        for (index, point) in oversized.iter_mut().enumerate() {
+            point.x = index as f64;
+        }
+        let oversized_series = [ErrorBarSeries::new("large", &oversized, style)];
+        assert!(error_bar_series_svg_labeled(&oversized_series, 800, 600, labels).is_err());
+    }
+
+    #[test]
     fn multi_series_export_preserves_existing_files_and_rejects_unfittable_layouts() {
         let series = fixture_series();
         let directory = tempfile::tempdir().unwrap();
@@ -1295,6 +1646,44 @@ mod tests {
         assert_eq!(std::fs::read(&output).unwrap(), pdf);
         assert!(export_scatter_series_pdf(&output, &series, dimensions, fixture_labels()).is_err());
         assert_eq!(std::fs::read(&output).unwrap(), pdf);
+    }
+
+    #[cfg(feature = "figure-pdf")]
+    #[test]
+    fn error_bar_pdf_export_uses_the_shared_vector_layout_and_new_file_policy() {
+        let points = [
+            ErrorBarPoint {
+                x: 0.0,
+                estimate: 1.0,
+                lower: 0.5,
+                upper: 1.5,
+            },
+            ErrorBarPoint {
+                x: 1.0,
+                estimate: 2.0,
+                lower: 1.5,
+                upper: 2.5,
+            },
+        ];
+        let series = [ErrorBarSeries::new(
+            "Estimate",
+            &points,
+            SeriesStyle::MONOCHROME,
+        )];
+        let dimensions = FigureDimensions::new(210.0, 148.0);
+        let pdf = error_bar_series_pdf(&series, dimensions, fixture_labels()).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        let content = String::from_utf8_lossy(&pdf);
+        assert!(content.contains("/MediaBox"));
+        assert!(!content.contains("/Subtype /Image"));
+
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("uncertainty.pdf");
+        export_error_bar_series_pdf(&output, &series, dimensions, fixture_labels()).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), pdf);
+        assert!(
+            export_error_bar_series_pdf(&output, &series, dimensions, fixture_labels()).is_err()
+        );
     }
 
     #[cfg(feature = "figure-pdf")]
