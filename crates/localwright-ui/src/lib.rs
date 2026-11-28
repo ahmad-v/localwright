@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 mod accessibility;
+mod appearance;
 mod commands;
 mod localization;
 mod preferences;
@@ -9,6 +10,7 @@ mod session;
 mod shortcuts;
 mod table;
 pub use accessibility::{contrast_ratio, high_contrast_focus_color};
+pub use appearance::{detect_system_appearance, SystemAppearance};
 pub use commands::{CommandDescriptor, CommandMenu, WorkbenchCommand, COMMAND_REGISTRY};
 use iced::{
     keyboard::{key::Named, Key, Modifiers},
@@ -418,6 +420,7 @@ struct State {
     active_project: u64,
     next_project_id: u64,
     preferences: Preferences,
+    system_appearance: Option<SystemAppearance>,
     preferences_path: Option<PathBuf>,
     preferences_error: Option<String>,
     job: Option<Job>,
@@ -544,6 +547,7 @@ enum Message {
     Scale(u16),
     ToolbarVisible(bool),
     EnhancedFocusOutlines(bool),
+    FollowSystemAppearance(bool),
     ShortcutKey(ShortcutCommand, String),
     PickInput,
     InputPicked(u64, Option<PathBuf>),
@@ -840,7 +844,21 @@ impl State {
             Message::Edit(a) => self.active_project_mut().editor.perform(a),
             Message::Theme(v) => {
                 self.preferences.theme = v;
+                self.preferences.follow_system_appearance = false;
                 self.save_preferences();
+            }
+            Message::FollowSystemAppearance(enabled) => {
+                self.preferences.follow_system_appearance = enabled;
+                self.save_preferences();
+                self.status = match (enabled, self.system_appearance) {
+                    (true, Some(appearance)) => {
+                        format!("Following system appearance: {}", appearance.theme_name())
+                    }
+                    (true, None) => {
+                        "System appearance was not detected; using the selected theme".into()
+                    }
+                    (false, _) => "Using the selected theme".into(),
+                };
             }
             Message::Language(value) => {
                 self.preferences.language = if value == "Español" { "es" } else { "en" }.into();
@@ -1254,6 +1272,14 @@ impl State {
         };
         let ops = self.ops.iter().map(OperationChoice).collect::<Vec<_>>();
         let themes = THEMES.iter().map(|t| t.0.to_owned()).collect::<Vec<_>>();
+        let selected_theme = if self.preferences.follow_system_appearance {
+            self.system_appearance
+                .map(SystemAppearance::theme_name)
+                .unwrap_or(&self.preferences.theme)
+                .to_owned()
+        } else {
+            self.preferences.theme.clone()
+        };
         let shortcut_keys = shortcut_key_labels();
         let enhanced_focus = self.preferences.enhanced_focus_outlines;
         let picker_style = move |theme: &Theme, status: pick_list::Status| {
@@ -1362,7 +1388,7 @@ impl State {
                                     text(tr("Theme")),
                                     pick_list(
                                         themes.clone(),
-                                        Some(self.preferences.theme.clone()),
+                                        Some(selected_theme.clone()),
                                         Message::Theme
                                     )
                                     .style(picker_style)
@@ -1397,6 +1423,9 @@ impl State {
                             toggler(self.preferences.toolbar_visible)
                                 .label(tr("Show toolbar"))
                                 .on_toggle(Message::ToolbarVisible),
+                            toggler(self.preferences.follow_system_appearance)
+                                .label(tr("Follow system appearance (detected at launch)"))
+                                .on_toggle(Message::FollowSystemAppearance),
                             toggler(self.preferences.enhanced_focus_outlines)
                                 .label(tr("High-contrast focus outlines"))
                                 .on_toggle(Message::EnhancedFocusOutlines),
@@ -1836,7 +1865,16 @@ fn run_workbench(
     panes.resize(split, f32::from(preferences.panel_ratio) / 100.0);
     iced::application(title, State::update, State::view)
         .subscription(State::subscription)
-        .theme(|s: &State| preset(&s.preferences.theme))
+        .theme(|s: &State| {
+            let theme = if s.preferences.follow_system_appearance {
+                s.system_appearance
+                    .map(SystemAppearance::theme_name)
+                    .unwrap_or(&s.preferences.theme)
+            } else {
+                &s.preferences.theme
+            };
+            preset(theme)
+        })
         .scale_factor(|s: &State| f64::from(s.preferences.scale) / 100.0)
         .run_with(move || {
             let (projects, active_project, next_project_id) =
@@ -1859,6 +1897,7 @@ fn run_workbench(
                     active_project,
                     next_project_id,
                     preferences,
+                    system_appearance: detect_system_appearance(),
                     preferences_path,
                     preferences_error,
                     job: None,
@@ -2014,6 +2053,7 @@ mod tests {
             active_project: 1,
             next_project_id: 2,
             preferences: Preferences::default(),
+            system_appearance: Some(SystemAppearance::Dark),
             preferences_path: None,
             preferences_error: None,
             job: None,
@@ -2025,6 +2065,18 @@ mod tests {
             table_workspace_provider: None,
             query_table_workspace_provider: None,
         }
+    }
+
+    #[test]
+    fn explicit_theme_choice_disables_system_following_preference() {
+        let mut state = state_for_test();
+        let _ = state.update(Message::FollowSystemAppearance(true));
+        assert!(state.preferences.follow_system_appearance);
+        assert!(state.status.contains("Modern Dark"));
+
+        let _ = state.update(Message::Theme("Modern Light".into()));
+        assert!(!state.preferences.follow_system_appearance);
+        assert_eq!(state.preferences.theme, "Modern Light");
     }
 
     #[test]

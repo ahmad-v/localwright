@@ -4,6 +4,8 @@ An Iced workbench for offline desktop tools. Provide an operation list and a `lo
 
 The built-in Spanish catalog covers common workbench chrome, native file controls, project tabs, and paginated table navigation. Operation labels, hints, column names, values, and application-provided content remain application-owned; unknown catalog entries fall back to their source text. This is localization infrastructure and a partial Spanish interface, not a complete translation of arbitrary consumer applications.
 
+Saved workbenches also provide an opt-in **Follow system appearance** preference. Detection is a startup snapshot: Windows reads the current-user `AppsUseLightTheme` registry value, macOS inspects the global defaults dictionary, and Linux checks GTK/GNOME settings and common GTK/KDE configuration files. Unknown or malformed settings leave the chosen preset in effect. A manual theme selection disables system following. Callers can also use `detect_system_appearance()` and `SystemAppearance` directly. The preference selects Localwright's Modern Light or Modern Dark palette; it does not observe live theme-change events or promise full native widget styling.
+
 ```toml
 [dependencies]
 localwright-core = "0.1"
