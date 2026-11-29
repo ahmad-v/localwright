@@ -30,3 +30,8 @@ The GitHub check workflow defines five platform jobs. Record hosted results afte
 ### Shared runtime Windows console option
 
 The private-engine invocation contract now includes an opt-in hidden-console flag. The Localwright engine process fixture requests this flag on Windows, exercising the same bounded runtime launch path while checking normal output and exit handling. Local Linux engine tests (4) and strict Clippy pass; the five-target native workflow is required to compile and exercise the Windows branch.
+
+
+## Native input-directory dialog
+
+The File menu now includes shared asynchronous input and output folder pickers. A standalone Iced consumer demonstrates a bounded non-recursive inventory over the selected input folder; it skips symlinks and does not read file contents. Optionally, it writes a small report to the selected output directory through Localwright's no-overwrite helper. Both actions are in Localwright's command registry and their labels have English/Spanish catalog fixtures. No dependency was added. Source-level whitespace checks are pending; this workspace lacks Rust/Cargo/rustfmt, so Check and Integration must verify compilation and the GUI example.
