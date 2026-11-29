@@ -47,7 +47,9 @@ fn inventory(request: Request, job: Job) -> localwright_core::Result<Outcome> {
         None
     } else {
         let output_directory = std::fs::symlink_metadata(&request.output).map_err(|error| {
-            Error::input(format!("Could not inspect selected output directory: {error}"))
+            Error::input(format!(
+                "Could not inspect selected output directory: {error}"
+            ))
         })?;
         if !output_directory.file_type().is_dir() {
             return Err(Error::input(
@@ -56,9 +58,7 @@ fn inventory(request: Request, job: Job) -> localwright_core::Result<Outcome> {
         }
         job.check()?;
         let report_path = request.output.join("directory-inventory.txt");
-        let report = format!(
-            "files\t{files}\ndirectories\t{directories}\nignored\t{ignored}\n"
-        );
+        let report = format!("files\t{files}\ndirectories\t{directories}\nignored\t{ignored}\n");
         write_bytes(&report_path, report.as_bytes())?;
         Some(report_path)
     };
