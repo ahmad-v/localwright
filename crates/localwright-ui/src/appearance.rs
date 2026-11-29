@@ -1,8 +1,9 @@
 //! Best-effort native system light/dark appearance detection.
 //!
-//! Detection is a one-time snapshot when the workbench starts. Platform
-//! settings are read through standard OS interfaces or configuration files;
-//! no shell is involved and no package or network access is required.
+//! [`detect_system_appearance`] is a snapshot read. The workbench may call it
+//! periodically from a background thread while the user opts into following
+//! system appearance. Platform settings use standard OS interfaces or
+//! configuration files; no package or network access is required.
 
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
@@ -30,10 +31,9 @@ impl SystemAppearance {
     }
 }
 
-/// Detect the current user-session light/dark preference where supported.
-/// Returns `None` if the environment does not expose a readable setting.
-/// The result is intentionally a snapshot; callers can run it again after a
-/// platform-specific appearance-change notification if they provide one.
+/// Read the current user-session light/dark preference where supported.
+/// Returns `None` if the environment does not expose a readable setting. This
+/// function is a snapshot; callers decide whether and when to run it again.
 pub fn detect_system_appearance() -> Option<SystemAppearance> {
     #[cfg(target_os = "windows")]
     {

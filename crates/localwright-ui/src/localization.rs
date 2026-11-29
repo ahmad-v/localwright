@@ -70,8 +70,8 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         "Show toolbar" => "Mostrar barra de herramientas",
         "High-contrast focus outlines" => "Contornos de foco de alto contraste",
         "High-contrast workbench palette" => "Paleta de alto contraste del espacio de trabajo",
-        "Follow system appearance (detected at launch)" => {
-            "Seguir la apariencia del sistema (detectada al iniciar)"
+        "Follow system appearance (updates automatically)" => {
+            "Seguir la apariencia del sistema (actualización automática)"
         }
         "Input path" => "Ruta de entrada",
         "New output path" => "Nueva ruta de salida",
@@ -181,8 +181,8 @@ mod tests {
                 "Paleta de alto contraste del espacio de trabajo",
             ),
             (
-                "Follow system appearance (detected at launch)",
-                "Seguir la apariencia del sistema (detectada al iniciar)",
+                "Follow system appearance (updates automatically)",
+                "Seguir la apariencia del sistema (actualización automática)",
             ),
         ] {
             assert_eq!(translate(Language::Spanish, source), expected);
