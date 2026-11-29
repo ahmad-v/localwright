@@ -32,7 +32,7 @@ pub use session::{
     WorkspaceLayout, WorkspaceProject, WorkspaceSession, WorkspaceView, MAX_SESSION_PROJECTS,
 };
 pub use shortcuts::{ShortcutBinding, ShortcutCommand, ShortcutKey, ShortcutRegistry};
-use std::{fmt, path::PathBuf};
+use std::{fmt, path::PathBuf, thread, time::Duration};
 pub use table::{
     paginated_table, paginated_table_with_language, CellValue, SortDirection, TableAction,
     TableError, TableModel, TableState, MAX_TABLE_COLUMNS, MAX_TABLE_PAGE_SIZE,
@@ -532,6 +532,29 @@ impl fmt::Display for OperationChoice {
 
 const SCALES: [u16; 7] = [80, 100, 125, 150, 200, 250, 300];
 const LANGUAGE_OPTIONS: [&str; 2] = ["English", "Español"];
+const SYSTEM_APPEARANCE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+fn system_appearance_subscription() -> Subscription<Message> {
+    Subscription::run(|| {
+        let (sender, receiver) = futures::channel::mpsc::unbounded();
+        let failure_sender = sender.clone();
+        let monitor = thread::Builder::new()
+            .name("localwright-appearance-monitor".into())
+            .spawn(move || loop {
+                if sender
+                    .unbounded_send(Message::SystemAppearanceChanged(detect_system_appearance()))
+                    .is_err()
+                {
+                    break;
+                }
+                thread::sleep(SYSTEM_APPEARANCE_POLL_INTERVAL);
+            });
+        if monitor.is_err() {
+            let _ = failure_sender.unbounded_send(Message::SystemAppearanceMonitorUnavailable);
+        }
+        receiver
+    })
+}
 
 struct State {
     ops: &'static [Operation],
@@ -669,6 +692,8 @@ enum Message {
     EnhancedFocusOutlines(bool),
     HighContrastMode(bool),
     FollowSystemAppearance(bool),
+    SystemAppearanceChanged(Option<SystemAppearance>),
+    SystemAppearanceMonitorUnavailable,
     ShortcutKey(ShortcutCommand, String),
     PickInput,
     PickInputDirectory,
@@ -975,7 +1000,10 @@ impl State {
                 self.save_preferences();
                 self.status = match (enabled, self.system_appearance) {
                     (true, Some(appearance)) => {
-                        format!("Following system appearance: {}", appearance.theme_name())
+                        format!(
+                            "Following system appearance; updates automatically: {}",
+                            appearance.theme_name()
+                        )
                     }
                     (true, None) => {
                         "System appearance was not detected; using the selected theme".into()
@@ -983,6 +1011,24 @@ impl State {
                     (false, _) => "Using the selected theme".into(),
                 };
             }
+            Message::SystemAppearanceChanged(Some(appearance))
+                if self.preferences.follow_system_appearance
+                    && Some(appearance) != self.system_appearance =>
+            {
+                self.system_appearance = Some(appearance);
+                if self.job.is_none() {
+                    self.status = format!("System appearance updated: {}", appearance.theme_name());
+                }
+            }
+            Message::SystemAppearanceChanged(_) => {}
+            Message::SystemAppearanceMonitorUnavailable
+                if self.preferences.follow_system_appearance && self.job.is_none() =>
+            {
+                self.status =
+                    "Could not start the system appearance monitor; using the last known theme."
+                        .into();
+            }
+            Message::SystemAppearanceMonitorUnavailable => {}
             Message::Language(value) => {
                 self.preferences.language = if value == "Español" { "es" } else { "en" }.into();
                 self.save_preferences();
@@ -1594,7 +1640,7 @@ impl State {
                                 .on_toggle(Message::ToolbarVisible)
                                 .style(toggler_style),
                             toggler(self.preferences.follow_system_appearance)
-                                .label(tr("Follow system appearance (detected at launch)"))
+                            .label(tr("Follow system appearance (updates automatically)"))
                                 .on_toggle(Message::FollowSystemAppearance)
                                 .style(toggler_style),
                             toggler(self.preferences.enhanced_focus_outlines)
@@ -1883,7 +1929,14 @@ impl State {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        iced::keyboard::on_key_press(|key, modifiers| Some(Message::KeyPressed(key, modifiers)))
+        let keyboard = iced::keyboard::on_key_press(|key, modifiers| {
+            Some(Message::KeyPressed(key, modifiers))
+        });
+        if self.preferences.follow_system_appearance {
+            Subscription::batch([keyboard, system_appearance_subscription()])
+        } else {
+            keyboard
+        }
     }
 }
 
@@ -2064,7 +2117,9 @@ fn run_workbench(
                     active_project,
                     next_project_id,
                     preferences,
-                    system_appearance: detect_system_appearance(),
+                    // The subscription reads system state asynchronously so
+                    // native settings access cannot delay window startup.
+                    system_appearance: None,
                     preferences_path,
                     preferences_error,
                     job: None,
@@ -2239,11 +2294,45 @@ mod tests {
         let mut state = state_for_test();
         let _ = state.update(Message::FollowSystemAppearance(true));
         assert!(state.preferences.follow_system_appearance);
-        assert!(state.status.contains("Modern Dark"));
+        assert!(state.status.contains("Following system appearance"));
 
         let _ = state.update(Message::Theme("Modern Light".into()));
         assert!(!state.preferences.follow_system_appearance);
         assert_eq!(state.preferences.theme, "Modern Light");
+    }
+
+    #[test]
+    fn live_system_appearance_updates_theme_only_while_following_is_enabled() {
+        let mut state = state_for_test();
+        state.preferences.follow_system_appearance = true;
+        let _ = state.update(Message::SystemAppearanceChanged(Some(
+            SystemAppearance::Light,
+        )));
+        assert_eq!(state.system_appearance, Some(SystemAppearance::Light));
+        assert_eq!(
+            effective_theme_name(&state.preferences, state.system_appearance),
+            "Modern Light"
+        );
+        assert!(state.status.contains("System appearance updated"));
+
+        // An unavailable or unreadable OS setting should not make a user who
+        // opted into following appearance unexpectedly fall back to a preset.
+        let _ = state.update(Message::SystemAppearanceChanged(None));
+        assert_eq!(state.system_appearance, Some(SystemAppearance::Light));
+        assert_eq!(
+            effective_theme_name(&state.preferences, state.system_appearance),
+            "Modern Light"
+        );
+
+        state.preferences.follow_system_appearance = false;
+        let _ = state.update(Message::SystemAppearanceChanged(Some(
+            SystemAppearance::Dark,
+        )));
+        assert_eq!(state.system_appearance, Some(SystemAppearance::Light));
+        assert_eq!(
+            effective_theme_name(&state.preferences, state.system_appearance),
+            state.preferences.theme
+        );
     }
 
     #[test]
