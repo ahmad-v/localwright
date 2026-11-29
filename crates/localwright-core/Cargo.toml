@@ -34,3 +34,7 @@ required-features = ["figure-pdf"]
 name = "scientific_log_axes"
 required-features = ["figure-pdf"]
 
+[[example]]
+name = "scientific_colorbar"
+required-features = ["figure-pdf"]
+
