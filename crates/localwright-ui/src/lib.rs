@@ -542,9 +542,7 @@ fn system_appearance_subscription() -> Subscription<Message> {
             .name("localwright-appearance-monitor".into())
             .spawn(move || loop {
                 if sender
-                    .unbounded_send(Message::SystemAppearanceChanged(
-                        detect_system_appearance(),
-                    ))
+                    .unbounded_send(Message::SystemAppearanceChanged(detect_system_appearance()))
                     .is_err()
                 {
                     break;
@@ -1019,17 +1017,16 @@ impl State {
             {
                 self.system_appearance = Some(appearance);
                 if self.job.is_none() {
-                    self.status = format!(
-                        "System appearance updated: {}",
-                        appearance.theme_name()
-                    );
+                    self.status = format!("System appearance updated: {}", appearance.theme_name());
                 }
             }
             Message::SystemAppearanceChanged(_) => {}
             Message::SystemAppearanceMonitorUnavailable
                 if self.preferences.follow_system_appearance && self.job.is_none() =>
             {
-                self.status = "Could not start the system appearance monitor; using the last known theme.".into();
+                self.status =
+                    "Could not start the system appearance monitor; using the last known theme."
+                        .into();
             }
             Message::SystemAppearanceMonitorUnavailable => {}
             Message::Language(value) => {
@@ -1932,8 +1929,9 @@ impl State {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let keyboard =
-            iced::keyboard::on_key_press(|key, modifiers| Some(Message::KeyPressed(key, modifiers)));
+        let keyboard = iced::keyboard::on_key_press(|key, modifiers| {
+            Some(Message::KeyPressed(key, modifiers))
+        });
         if self.preferences.follow_system_appearance {
             Subscription::batch([keyboard, system_appearance_subscription()])
         } else {
@@ -2307,7 +2305,9 @@ mod tests {
     fn live_system_appearance_updates_theme_only_while_following_is_enabled() {
         let mut state = state_for_test();
         state.preferences.follow_system_appearance = true;
-        let _ = state.update(Message::SystemAppearanceChanged(Some(SystemAppearance::Light)));
+        let _ = state.update(Message::SystemAppearanceChanged(Some(
+            SystemAppearance::Light,
+        )));
         assert_eq!(state.system_appearance, Some(SystemAppearance::Light));
         assert_eq!(
             effective_theme_name(&state.preferences, state.system_appearance),
@@ -2325,7 +2325,9 @@ mod tests {
         );
 
         state.preferences.follow_system_appearance = false;
-        let _ = state.update(Message::SystemAppearanceChanged(Some(SystemAppearance::Dark)));
+        let _ = state.update(Message::SystemAppearanceChanged(Some(
+            SystemAppearance::Dark,
+        )));
         assert_eq!(state.system_appearance, Some(SystemAppearance::Light));
         assert_eq!(
             effective_theme_name(&state.preferences, state.system_appearance),
