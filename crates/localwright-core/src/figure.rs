@@ -510,11 +510,12 @@ pub fn color_mapped_scatter_svg(
             "Scalar colorbars require a sequential or diverging palette",
         ));
     }
-    if match (colorbar.palette.kind(), colorbar.center) {
-        (PaletteKind::Sequential, None) => false,
-        (PaletteKind::Diverging, Some(center)) if center.is_finite() => false,
-        _ => true,
-    } {
+    let valid_center = match colorbar.palette.kind() {
+        PaletteKind::Sequential => colorbar.center.is_none(),
+        PaletteKind::Diverging => colorbar.center.is_some_and(|center| center.is_finite()),
+        PaletteKind::Qualitative => false,
+    };
+    if !valid_center {
         return Err(Error::input(
             "Sequential palettes do not take a center; diverging palettes require a finite meaningful center",
         ));
