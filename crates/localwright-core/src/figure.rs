@@ -1,5 +1,8 @@
 //! Minimal print-oriented vector figure export, separate from UI theme.
-use crate::{write_bytes, Error, Result};
+use crate::{
+    palettes::{PaletteKind, ScientificPalette},
+    write_bytes, Error, Result,
+};
 use std::{fmt::Write, path::Path};
 
 /// Physical dimensions for PDF export. SVG output uses CSS pixels at 96 DPI,
@@ -153,6 +156,53 @@ pub struct FigureConfig {
     pub show_legend: bool,
 }
 
+/// One point whose marker color represents a measured scalar value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorMappedPoint {
+    pub x: f64,
+    pub y: f64,
+    pub value: f64,
+}
+
+/// Axis settings for a scalar-color scatter plot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColorMappedScatterConfig {
+    pub x_scale: AxisScale,
+    pub y_scale: AxisScale,
+    pub axis_tick_count: u8,
+    pub axis_tick_format: TickFormat,
+}
+
+impl Default for ColorMappedScatterConfig {
+    fn default() -> Self {
+        Self {
+            x_scale: AxisScale::Linear,
+            y_scale: AxisScale::Linear,
+            axis_tick_count: 4,
+            axis_tick_format: TickFormat::Fixed { decimals: 2 },
+        }
+    }
+}
+
+/// Reproducible continuous color mapping and its visible colorbar.
+///
+/// Diverging palettes require an explicit meaningful `center`; half the palette
+/// is mapped linearly from the minimum to the center and half from the center
+/// to the maximum. Sequential palettes use one linear minimum-to-maximum map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColorbarConfig<'a> {
+    pub palette: &'a ScientificPalette,
+    pub label: &'a str,
+    /// Optional fixed limits for comparisons across figures. Supply both or neither.
+    /// Values outside fixed limits are clipped to the nearest palette endpoint.
+    pub minimum: Option<f64>,
+    pub maximum: Option<f64>,
+    /// Meaningful midpoint required for diverging palettes; invalid for sequential maps.
+    pub center: Option<f64>,
+    pub tick_count: u8,
+    pub tick_format: TickFormat,
+}
+
 impl Default for FigureConfig {
     fn default() -> Self {
         Self {
@@ -191,6 +241,15 @@ impl FigureLabels<'_> {
         }
         Ok(self)
     }
+}
+
+fn validate_printable_label(label: &str, name: &str) -> Result<()> {
+    if label.chars().count() > 256 || label.chars().any(char::is_control) {
+        return Err(Error::input(format!(
+            "{name} must contain at most 256 printable characters"
+        )));
+    }
+    Ok(())
 }
 
 impl SeriesStyle {
@@ -420,6 +479,306 @@ pub fn scatter_series_svg_configured(
         labels.validate()?,
         config.validate()?,
     )
+}
+
+/// Render a scatter plot with a quantitative palette and visible scalar colorbar.
+///
+/// Quantitative values are mapped linearly across the selected sequential or
+/// diverging palette. When limits are omitted, finite data bounds are used. Set
+/// both limits to share a comparable scale across figures; out-of-range values
+/// are clipped to the corresponding end color. The SVG includes a title and
+/// textual description of the mapping for assistive technologies.
+pub fn color_mapped_scatter_svg(
+    points: &[ColorMappedPoint],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+    axes: ColorMappedScatterConfig,
+    colorbar: ColorbarConfig<'_>,
+) -> Result<String> {
+    if points.is_empty()
+        || points.len() > MAX_SERIES_POINTS
+        || !(400..=4000).contains(&width)
+        || !(200..=4000).contains(&height)
+    {
+        return Err(Error::input(
+            "Invalid scalar scatter point count or dimensions (points 1..=10,000, width 400..=4000, height 200..=4000)",
+        ));
+    }
+    if colorbar.palette.kind() == PaletteKind::Qualitative {
+        return Err(Error::input(
+            "Scalar colorbars require a sequential or diverging palette",
+        ));
+    }
+    if match (colorbar.palette.kind(), colorbar.center) {
+        (PaletteKind::Sequential, None) => false,
+        (PaletteKind::Diverging, Some(center)) if center.is_finite() => false,
+        _ => true,
+    } {
+        return Err(Error::input(
+            "Sequential palettes do not take a center; diverging palettes require a finite meaningful center",
+        ));
+    }
+    if !(2..=12).contains(&colorbar.tick_count) {
+        return Err(Error::input("Colorbar tick count must be in 2..=12"));
+    }
+    validate_tick_format(colorbar.tick_format)?;
+    let labels = labels.validate()?;
+    validate_printable_label(colorbar.label, "Colorbar label")?;
+    let axes_config = FigureConfig {
+        x_scale: axes.x_scale,
+        y_scale: axes.y_scale,
+        tick_count: axes.axis_tick_count,
+        tick_format: axes.axis_tick_format,
+        show_legend: false,
+    }
+    .validate()?;
+
+    let (mut xmin, mut xmax, mut ymin, mut ymax) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    let (mut value_min, mut value_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for point in points {
+        if !point.x.is_finite() || !point.y.is_finite() || !point.value.is_finite() {
+            return Err(Error::input(
+                "Scalar scatter coordinates and values must be finite",
+            ));
+        }
+        axis_transform(point.x, axes.x_scale)?;
+        axis_transform(point.y, axes.y_scale)?;
+        xmin = xmin.min(point.x);
+        xmax = xmax.max(point.x);
+        ymin = ymin.min(point.y);
+        ymax = ymax.max(point.y);
+        value_min = value_min.min(point.value);
+        value_max = value_max.max(point.value);
+    }
+    let (color_min, color_max) = match (colorbar.minimum, colorbar.maximum) {
+        (Some(minimum), Some(maximum))
+            if minimum.is_finite() && maximum.is_finite() && minimum < maximum =>
+        {
+            (minimum, maximum)
+        }
+        (None, None) if value_min < value_max => (value_min, value_max),
+        (None, None) => {
+            let padding = (value_min.abs() * 0.05).max(1.0);
+            (value_min - padding, value_max + padding)
+        }
+        _ => {
+            return Err(Error::input(
+                "Colorbar limits must be finite, increasing, and supplied together",
+            ));
+        }
+    };
+    if !(color_max - color_min).is_finite() {
+        return Err(Error::input("Colorbar range is too large"));
+    }
+    if colorbar
+        .center
+        .is_some_and(|center| center <= color_min || center >= color_max)
+    {
+        return Err(Error::input(
+            "Diverging palette center must lie strictly between colorbar limits",
+        ));
+    }
+
+    let x_range = axis_bounds(xmin, xmax, axes.x_scale)?;
+    let y_range = axis_bounds(ymin, ymax, axes.y_scale)?;
+    if !(x_range.1 - x_range.0).is_finite() || !(y_range.1 - y_range.0).is_finite() {
+        return Err(Error::input("Axis transformed range is too large"));
+    }
+    let (w, h) = (width as f64, height as f64);
+    let plot_right = w - 132.0;
+    let plot_bottom = h - MULTI_BOTTOM;
+    let plot_width = plot_right - MULTI_LEFT;
+    let plot_height = plot_bottom - MULTI_TOP;
+    if plot_width < 100.0 || plot_height < 80.0 {
+        return Err(Error::input(
+            "Figure is too small for axes and a scalar colorbar",
+        ));
+    }
+    if colorbar.label.chars().count() as f64 * 6.5 > plot_height - 8.0 {
+        return Err(Error::input(
+            "Colorbar label is too long for the selected figure height",
+        ));
+    }
+
+    let title = escape_xml(labels.title);
+    let x_axis = escape_xml(labels.x_axis);
+    let y_axis = escape_xml(labels.y_axis);
+    let value_label = escape_xml(colorbar.label);
+    let center_description = colorbar.center.map_or_else(String::new, |center| {
+        format!(
+            "; diverging midpoint at {}",
+            format_tick(center, colorbar.tick_format)
+        )
+    });
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img"><title>{title}</title><desc>{title}; X axis: {x_axis}; Y axis: {y_axis}; point color encodes {value_label} using the {} palette from {} to {}{}.</desc><rect width="100%" height="100%" fill="white"/><g stroke="black" fill="none"><path d="M {MULTI_LEFT} {MULTI_TOP} V {plot_bottom} H {plot_right}"/></g>"#,
+        escape_xml(colorbar.palette.name()),
+        format_tick(color_min, colorbar.tick_format),
+        format_tick(color_max, colorbar.tick_format),
+        escape_xml(&center_description),
+    );
+    let _ = write!(
+        svg,
+        r#"<g fill="black" font-family="sans-serif"><text x="{}" y="22" text-anchor="middle" font-size="14">{title}</text>"#,
+        (MULTI_LEFT + plot_right) / 2.0
+    );
+    for point in points {
+        let x = axis_transform(point.x, axes.x_scale)?;
+        let y = axis_transform(point.y, axes.y_scale)?;
+        let px = MULTI_LEFT + (x - x_range.0) / (x_range.1 - x_range.0) * plot_width;
+        let py = plot_bottom - (y - y_range.0) / (y_range.1 - y_range.0) * plot_height;
+        let normalized = match colorbar.center {
+            Some(center) if point.value <= center => {
+                0.5 * ((point.value - color_min) / (center - color_min))
+            }
+            Some(center) => {
+                0.5 + 0.5 * ((point.value - center) / (color_max - center))
+            }
+            None => (point.value - color_min) / (color_max - color_min),
+        }
+        .clamp(0.0, 1.0);
+        let [red, green, blue] = colorbar.palette.sample_continuous_rgb(normalized)?;
+        let color = format!("#{red:02X}{green:02X}{blue:02X}");
+        let _ = write!(
+            svg,
+            r#"<circle cx="{px:.3}" cy="{py:.3}" r="3.5" fill="{color}" stroke="#222222" stroke-width="0.6"/>"#
+        );
+    }
+    write_axis_ticks(
+        &mut svg,
+        x_range,
+        y_range,
+        axes_config,
+        plot_right,
+        plot_bottom,
+    )?;
+    let _ = write!(
+        svg,
+        r#"<text x="{}" y="{}" text-anchor="middle" font-size="12">{x_axis}</text><text x="16" y="{}" transform="rotate(-90 16 {})" text-anchor="middle" font-size="12">{y_axis}</text></g>"#,
+        (MULTI_LEFT + plot_right) / 2.0,
+        h - 10.0,
+        (MULTI_TOP + plot_bottom) / 2.0,
+        (MULTI_TOP + plot_bottom) / 2.0
+    );
+    write_scalar_colorbar(
+        &mut svg,
+        colorbar,
+        color_min,
+        color_max,
+        plot_right + 24.0,
+        MULTI_TOP,
+        plot_height,
+    )?;
+    svg.push_str("</svg>");
+    Ok(svg)
+}
+
+/// Export a scalar-color scatter plot to a new SVG path without overwriting.
+pub fn export_color_mapped_scatter_svg(
+    path: &Path,
+    points: &[ColorMappedPoint],
+    width: u32,
+    height: u32,
+    labels: FigureLabels<'_>,
+    axes: ColorMappedScatterConfig,
+    colorbar: ColorbarConfig<'_>,
+) -> Result<()> {
+    write_bytes(
+        path,
+        color_mapped_scatter_svg(points, width, height, labels, axes, colorbar)?.as_bytes(),
+    )
+}
+
+fn write_scalar_colorbar(
+    svg: &mut String,
+    config: ColorbarConfig<'_>,
+    minimum: f64,
+    maximum: f64,
+    x: f64,
+    y: f64,
+    height: f64,
+) -> Result<()> {
+    if !(2..=12).contains(&config.tick_count) {
+        return Err(Error::input("Colorbar tick count must be in 2..=12"));
+    }
+    validate_tick_format(config.tick_format)?;
+    const COLORBAR_STEPS: usize = 64;
+    const BAR_WIDTH: f64 = 16.0;
+    let _ = write!(
+        svg,
+        r#"<g role="group" aria-label="{} colorbar for {} palette" font-family="sans-serif" fill="black" stroke="black">"#,
+        escape_xml(config.label),
+        escape_xml(config.palette.name())
+    );
+    for step in 0..COLORBAR_STEPS {
+        let fraction = (step as f64 + 0.5) / COLORBAR_STEPS as f64;
+        let [red, green, blue] = config.palette.sample_continuous_rgb(1.0 - fraction)?;
+        let color = format!("#{red:02X}{green:02X}{blue:02X}");
+        let top = y + step as f64 / COLORBAR_STEPS as f64 * height;
+        let next = y + (step + 1) as f64 / COLORBAR_STEPS as f64 * height;
+        let _ = write!(
+            svg,
+            r#"<rect x="{x:.3}" y="{top:.3}" width="{BAR_WIDTH}" height="{:.3}" fill="{color}" stroke="none"/>"#,
+            next - top + 0.1
+        );
+    }
+    let _ = write!(
+        svg,
+        r#"<rect x="{x:.3}" y="{y:.3}" width="{BAR_WIDTH}" height="{height:.3}" fill="none" stroke="black"/>"#
+    );
+    let intervals = f64::from(config.tick_count - 1);
+    let mut tick_positions = (0..config.tick_count)
+        .map(|tick| f64::from(tick) / intervals)
+        .collect::<Vec<_>>();
+    if config.center.is_some() {
+        tick_positions.push(0.5);
+        tick_positions.sort_by(f64::total_cmp);
+        tick_positions.dedup_by(|left, right| (*left - *right).abs() < f64::EPSILON);
+    }
+    if height / (tick_positions.len().saturating_sub(1) as f64) < 12.0 {
+        return Err(Error::input(
+            "Too many colorbar ticks for this figure height; reduce tick count or increase height",
+        ));
+    }
+    for fraction in tick_positions {
+        let tick_y = y + (1.0 - fraction) * height;
+        let value = match config.center {
+            Some(center) if fraction <= 0.5 => {
+                minimum + fraction * 2.0 * (center - minimum)
+            }
+            Some(center) => center + (fraction - 0.5) * 2.0 * (maximum - center),
+            None => minimum + fraction * (maximum - minimum),
+        };
+        let formatted = format_tick(value, config.tick_format);
+        if formatted.chars().count() > 12 {
+            return Err(Error::input(
+                "Colorbar tick labels are too wide; choose scientific notation or fewer decimals",
+            ));
+        }
+        let label = escape_xml(&formatted);
+        let _ = write!(
+            svg,
+            r#"<path d="M {} {tick_y:.3} h 4"/><text x="{}" y="{:.3}" stroke="none" font-size="10">{label}</text>"#,
+            x + BAR_WIDTH,
+            x + BAR_WIDTH + 7.0,
+            tick_y + 3.0
+        );
+    }
+    let label_y = y + height / 2.0;
+    let _ = write!(
+        svg,
+        r#"<text x="{}" y="{label_y:.3}" transform="rotate(-90 {} {label_y:.3})" text-anchor="middle" stroke="none" font-size="11">{}</text></g>"#,
+        x + BAR_WIDTH + 56.0,
+        x + BAR_WIDTH + 56.0,
+        escape_xml(config.label)
+    );
+    Ok(())
 }
 
 /// Export configured multi-series lines to a new SVG path without overwriting.
@@ -1005,6 +1364,36 @@ pub fn scatter_series_pdf(
     svg_to_pdf(&svg)
 }
 
+/// Render a scalar-color scatter plot as vector PDF at physical dimensions.
+#[cfg(feature = "figure-pdf")]
+pub fn color_mapped_scatter_pdf(
+    points: &[ColorMappedPoint],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+    axes: ColorMappedScatterConfig,
+    colorbar: ColorbarConfig<'_>,
+) -> Result<Vec<u8>> {
+    let (width, height) = dimensions.css_pixels()?;
+    let svg = color_mapped_scatter_svg(points, width, height, labels, axes, colorbar)?;
+    svg_to_pdf(&svg)
+}
+
+/// Export a scalar-color scatter plot as a new vector PDF path.
+#[cfg(feature = "figure-pdf")]
+pub fn export_color_mapped_scatter_pdf(
+    path: &Path,
+    points: &[ColorMappedPoint],
+    dimensions: FigureDimensions,
+    labels: FigureLabels<'_>,
+    axes: ColorMappedScatterConfig,
+    colorbar: ColorbarConfig<'_>,
+) -> Result<()> {
+    write_bytes(
+        path,
+        &color_mapped_scatter_pdf(points, dimensions, labels, axes, colorbar)?,
+    )
+}
+
 /// Render labeled uncertainty intervals as vector PDF at physical dimensions.
 #[cfg(feature = "figure-pdf")]
 pub fn error_bar_series_pdf(
@@ -1430,6 +1819,16 @@ fn format_tick(value: f64, format: TickFormat) -> String {
     }
 }
 
+fn validate_tick_format(format: TickFormat) -> Result<()> {
+    match format {
+        TickFormat::Fixed { decimals } if decimals <= 8 => Ok(()),
+        TickFormat::Scientific { significant_digits } if (1..=8).contains(&significant_digits) => {
+            Ok(())
+        }
+        _ => Err(Error::input("Invalid figure tick precision")),
+    }
+}
+
 fn write_axis_ticks(
     svg: &mut String,
     x_range: (f64, f64),
@@ -1778,6 +2177,260 @@ pub fn export_line_svg_styled(
 mod tests {
     use super::*;
     use crate::palettes::palette;
+
+    #[test]
+    fn scalar_scatter_renders_a_labeled_quantitative_colorbar() {
+        let viridis = palette("viridis").unwrap();
+        let points = [
+            ColorMappedPoint {
+                x: 0.0,
+                y: 0.0,
+                value: 0.0,
+            },
+            ColorMappedPoint {
+                x: 1.0,
+                y: 2.0,
+                value: 5.0,
+            },
+            ColorMappedPoint {
+                x: 2.0,
+                y: 1.0,
+                value: 10.0,
+            },
+        ];
+        let svg = color_mapped_scatter_svg(
+            &points,
+            900,
+            600,
+            FigureLabels {
+                title: "Response map",
+                x_axis: "Distance (m)",
+                y_axis: "Time (s)",
+            },
+            ColorMappedScatterConfig::default(),
+            ColorbarConfig {
+                palette: viridis,
+                label: "Temperature & salinity",
+                minimum: None,
+                maximum: None,
+                center: None,
+                tick_count: 3,
+                tick_format: TickFormat::Fixed { decimals: 1 },
+            },
+        )
+        .unwrap();
+
+        assert!(svg.contains("<title>Response map</title>"));
+        assert!(svg.contains("point color encodes Temperature &amp; salinity"));
+        assert!(svg.contains("aria-label=\"Temperature &amp; salinity colorbar for viridis palette\""));
+        assert!(svg.contains("fill=\"#440154\""));
+        assert!(svg.contains("fill=\"#FDE725\""));
+        assert!(svg.contains("stroke=\"#222222\""));
+        assert_eq!(svg.matches("<circle ").count(), points.len());
+        assert_eq!(svg.matches("<rect x=\"").count(), 65);
+        assert!(svg.contains("0.0"));
+        assert!(svg.contains("10.0"));
+        assert!(!svg.contains("<image"));
+
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("scalar.svg");
+        export_color_mapped_scatter_svg(
+            &output,
+            &points,
+            900,
+            600,
+            FigureLabels {
+                title: "Response map",
+                x_axis: "Distance (m)",
+                y_axis: "Time (s)",
+            },
+            ColorMappedScatterConfig::default(),
+            ColorbarConfig {
+                palette: viridis,
+                label: "Temperature & salinity",
+                minimum: None,
+                maximum: None,
+                center: None,
+                tick_count: 3,
+                tick_format: TickFormat::Fixed { decimals: 1 },
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), svg);
+        assert!(export_color_mapped_scatter_svg(
+            &output,
+            &points,
+            900,
+            600,
+            FigureLabels {
+                title: "Response map",
+                x_axis: "Distance (m)",
+                y_axis: "Time (s)",
+            },
+            ColorMappedScatterConfig::default(),
+            ColorbarConfig {
+                palette: viridis,
+                label: "Temperature & salinity",
+                minimum: None,
+                maximum: None,
+                center: None,
+                tick_count: 3,
+                tick_format: TickFormat::Fixed { decimals: 1 },
+            },
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn scalar_scatter_validates_palette_limits_values_and_bounds() {
+        let viridis = palette("viridis").unwrap();
+        let qualitative = palette("batlowS").unwrap();
+        let points = [
+            ColorMappedPoint {
+                x: 0.0,
+                y: 1.0,
+                value: 2.0,
+            },
+            ColorMappedPoint {
+                x: 1.0,
+                y: 2.0,
+                value: 8.0,
+            },
+        ];
+        let labels = FigureLabels {
+            title: "Map",
+            x_axis: "X",
+            y_axis: "Y",
+        };
+        let config = ColorMappedScatterConfig::default();
+        let colorbar = ColorbarConfig {
+            palette: viridis,
+            label: "Value",
+            minimum: Some(3.0),
+            maximum: Some(7.0),
+            center: None,
+            tick_count: 3,
+            tick_format: TickFormat::Scientific {
+                significant_digits: 2,
+            },
+        };
+        assert!(color_mapped_scatter_svg(&points, 900, 600, labels, config, colorbar).is_ok());
+        assert!(color_mapped_scatter_svg(
+            &points,
+            900,
+            600,
+            labels,
+            config,
+            ColorbarConfig {
+                palette: qualitative,
+                ..colorbar
+            }
+        )
+        .is_err());
+        assert!(color_mapped_scatter_svg(
+            &points,
+            900,
+            600,
+            labels,
+            config,
+            ColorbarConfig {
+                maximum: None,
+                ..colorbar
+            }
+        )
+        .is_err());
+        assert!(color_mapped_scatter_svg(
+            &points,
+            900,
+            600,
+            labels,
+            config,
+            ColorbarConfig {
+                minimum: Some(7.0),
+                maximum: Some(3.0),
+                ..colorbar
+            }
+        )
+        .is_err());
+        let nonfinite = [points[0], ColorMappedPoint { value: f64::NAN, ..points[1] }];
+        assert!(color_mapped_scatter_svg(&nonfinite, 900, 600, labels, config, colorbar).is_err());
+        let too_many = vec![points[0]; MAX_SERIES_POINTS + 1];
+        assert!(color_mapped_scatter_svg(&too_many, 900, 600, labels, config, colorbar).is_err());
+    }
+
+    #[test]
+    fn diverging_scalar_palette_requires_and_uses_its_meaningful_center() {
+        let vik = palette("vik").unwrap();
+        let points = [
+            ColorMappedPoint {
+                x: 0.0,
+                y: 0.0,
+                value: -2.0,
+            },
+            ColorMappedPoint {
+                x: 1.0,
+                y: 2.0,
+                value: 0.0,
+            },
+            ColorMappedPoint {
+                x: 2.0,
+                y: 1.0,
+                value: 1.0,
+            },
+        ];
+        let labels = FigureLabels {
+            title: "Difference",
+            x_axis: "X",
+            y_axis: "Y",
+        };
+        let axes = ColorMappedScatterConfig::default();
+        let colorbar = ColorbarConfig {
+            palette: vik,
+            label: "Difference from baseline",
+            minimum: Some(-2.0),
+            maximum: Some(2.0),
+            center: Some(0.0),
+            tick_count: 3,
+            tick_format: TickFormat::Fixed { decimals: 0 },
+        };
+        let svg = color_mapped_scatter_svg(&points, 900, 600, labels, axes, colorbar).unwrap();
+        assert!(svg.contains("diverging midpoint at 0"));
+        let [red, green, blue] = vik.sample_continuous_rgb(0.5).unwrap();
+        assert!(svg.contains(&format!("fill=\"#{red:02X}{green:02X}{blue:02X}\"")));
+        assert!(color_mapped_scatter_svg(
+            &points,
+            900,
+            600,
+            labels,
+            axes,
+            ColorbarConfig { center: None, ..colorbar }
+        )
+        .is_err());
+        assert!(color_mapped_scatter_svg(
+            &points,
+            900,
+            600,
+            labels,
+            axes,
+            ColorbarConfig {
+                center: Some(-2.0),
+                ..colorbar
+            }
+        )
+        .is_err());
+        assert!(color_mapped_scatter_svg(
+            &points,
+            900,
+            600,
+            labels,
+            axes,
+            ColorbarConfig {
+                palette: palette("viridis").unwrap(),
+                ..colorbar
+            }
+        )
+        .is_err());
+    }
 
     #[test]
     fn monochrome_styles_are_distinct_and_bounded_for_plot_kind() {
@@ -2596,6 +3249,84 @@ mod tests {
             dimensions,
             fixture_labels(),
             config
+        )
+        .is_err());
+    }
+
+    #[cfg(feature = "figure-pdf")]
+    #[test]
+    fn scalar_colorbar_exports_to_vector_pdf_without_overwriting() {
+        let points = [
+            ColorMappedPoint {
+                x: 0.0,
+                y: 0.0,
+                value: 1.0,
+            },
+            ColorMappedPoint {
+                x: 1.0,
+                y: 2.0,
+                value: 4.0,
+            },
+            ColorMappedPoint {
+                x: 2.0,
+                y: 1.0,
+                value: 7.0,
+            },
+        ];
+        let colorbar = ColorbarConfig {
+            palette: palette("cividis").unwrap(),
+            label: "Measured value",
+            minimum: None,
+            maximum: None,
+            center: None,
+            tick_count: 4,
+            tick_format: TickFormat::Fixed { decimals: 1 },
+        };
+        let dimensions = FigureDimensions::new(180.0, 120.0);
+        let pdf = color_mapped_scatter_pdf(
+            &points,
+            dimensions,
+            FigureLabels {
+                title: "Scalar field",
+                x_axis: "X (m)",
+                y_axis: "Y (m)",
+            },
+            ColorMappedScatterConfig::default(),
+            colorbar,
+        )
+        .unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        let content = String::from_utf8_lossy(&pdf);
+        assert!(content.contains("/MediaBox"));
+        assert!(!content.contains("/Subtype /Image"));
+
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("scalar.pdf");
+        export_color_mapped_scatter_pdf(
+            &output,
+            &points,
+            dimensions,
+            FigureLabels {
+                title: "Scalar field",
+                x_axis: "X (m)",
+                y_axis: "Y (m)",
+            },
+            ColorMappedScatterConfig::default(),
+            colorbar,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), pdf);
+        assert!(export_color_mapped_scatter_pdf(
+            &output,
+            &points,
+            dimensions,
+            FigureLabels {
+                title: "Scalar field",
+                x_axis: "X (m)",
+                y_axis: "Y (m)",
+            },
+            ColorMappedScatterConfig::default(),
+            colorbar,
         )
         .is_err());
     }
