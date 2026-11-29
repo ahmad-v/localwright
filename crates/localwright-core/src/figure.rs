@@ -638,9 +638,7 @@ pub fn color_mapped_scatter_svg(
             Some(center) if point.value <= center => {
                 0.5 * ((point.value - color_min) / (center - color_min))
             }
-            Some(center) => {
-                0.5 + 0.5 * ((point.value - center) / (color_max - center))
-            }
+            Some(center) => 0.5 + 0.5 * ((point.value - center) / (color_max - center)),
             None => (point.value - color_min) / (color_max - color_min),
         }
         .clamp(0.0, 1.0);
@@ -648,7 +646,7 @@ pub fn color_mapped_scatter_svg(
         let color = format!("#{red:02X}{green:02X}{blue:02X}");
         let _ = write!(
             svg,
-            r#"<circle cx="{px:.3}" cy="{py:.3}" r="3.5" fill="{color}" stroke="#222222" stroke-width="0.6"/>"#
+            r##"<circle cx="{px:.3}" cy="{py:.3}" r="3.5" fill="{color}" stroke="#222222" stroke-width="0.6"/>"##
         );
     }
     write_axis_ticks(
@@ -750,9 +748,7 @@ fn write_scalar_colorbar(
     for fraction in tick_positions {
         let tick_y = y + (1.0 - fraction) * height;
         let value = match config.center {
-            Some(center) if fraction <= 0.5 => {
-                minimum + fraction * 2.0 * (center - minimum)
-            }
+            Some(center) if fraction <= 0.5 => minimum + fraction * 2.0 * (center - minimum),
             Some(center) => center + (fraction - 0.5) * 2.0 * (maximum - center),
             None => minimum + fraction * (maximum - minimum),
         };
@@ -2223,7 +2219,9 @@ mod tests {
 
         assert!(svg.contains("<title>Response map</title>"));
         assert!(svg.contains("point color encodes Temperature &amp; salinity"));
-        assert!(svg.contains("aria-label=\"Temperature &amp; salinity colorbar for viridis palette\""));
+        assert!(
+            svg.contains("aria-label=\"Temperature &amp; salinity colorbar for viridis palette\"")
+        );
         assert!(svg.contains("fill=\"#440154\""));
         assert!(svg.contains("fill=\"#FDE725\""));
         assert!(svg.contains("stroke=\"#222222\""));
@@ -2353,7 +2351,13 @@ mod tests {
             }
         )
         .is_err());
-        let nonfinite = [points[0], ColorMappedPoint { value: f64::NAN, ..points[1] }];
+        let nonfinite = [
+            points[0],
+            ColorMappedPoint {
+                value: f64::NAN,
+                ..points[1]
+            },
+        ];
         assert!(color_mapped_scatter_svg(&nonfinite, 900, 600, labels, config, colorbar).is_err());
         let too_many = vec![points[0]; MAX_SERIES_POINTS + 1];
         assert!(color_mapped_scatter_svg(&too_many, 900, 600, labels, config, colorbar).is_err());
@@ -2404,7 +2408,10 @@ mod tests {
             600,
             labels,
             axes,
-            ColorbarConfig { center: None, ..colorbar }
+            ColorbarConfig {
+                center: None,
+                ..colorbar
+            }
         )
         .is_err());
         assert!(color_mapped_scatter_svg(

@@ -32,11 +32,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let points = [
-        ColorMappedPoint { x: 0.0, y: 0.0, value: 1.2 },
-        ColorMappedPoint { x: 1.0, y: 0.5, value: 2.8 },
-        ColorMappedPoint { x: 2.0, y: 1.0, value: 4.0 },
-        ColorMappedPoint { x: 3.0, y: 0.25, value: 6.4 },
-        ColorMappedPoint { x: 4.0, y: 1.25, value: 8.7 },
+        ColorMappedPoint {
+            x: 0.0,
+            y: 0.0,
+            value: 1.2,
+        },
+        ColorMappedPoint {
+            x: 1.0,
+            y: 0.5,
+            value: 2.8,
+        },
+        ColorMappedPoint {
+            x: 2.0,
+            y: 1.0,
+            value: 4.0,
+        },
+        ColorMappedPoint {
+            x: 3.0,
+            y: 0.25,
+            value: 6.4,
+        },
+        ColorMappedPoint {
+            x: 4.0,
+            y: 1.25,
+            value: 8.7,
+        },
     ];
     let labels = FigureLabels {
         title: "Synthetic scalar field",
