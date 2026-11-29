@@ -5,6 +5,8 @@
 pub enum WorkbenchCommand {
     /// Open the native input-file picker.
     OpenInput,
+    /// Open the native input-directory picker.
+    OpenInputDirectory,
     /// Open the native output-file picker.
     ChooseOutput,
     /// Open a new independent project tab.
@@ -65,6 +67,12 @@ pub const COMMAND_REGISTRY: &[CommandDescriptor] = &[
         label: "Open input…",
         menu: CommandMenu::File,
         toolbar: true,
+    },
+    CommandDescriptor {
+        command: WorkbenchCommand::OpenInputDirectory,
+        label: "Open input directory…",
+        menu: CommandMenu::File,
+        toolbar: false,
     },
     CommandDescriptor {
         command: WorkbenchCommand::ChooseOutput,
@@ -165,7 +173,12 @@ mod tests {
             assert!(!descriptor.label.is_empty());
             assert!(CommandMenu::all().contains(&descriptor.menu));
         }
-        assert_eq!(commands.len(), 12);
+        assert_eq!(commands.len(), 13);
+        assert!(COMMAND_REGISTRY.iter().any(|item| {
+            item.command == WorkbenchCommand::OpenInputDirectory
+                && item.menu == CommandMenu::File
+                && !item.toolbar
+        }));
         assert!(COMMAND_REGISTRY.iter().any(|item| item.toolbar));
     }
 }

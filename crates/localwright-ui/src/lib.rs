@@ -671,6 +671,7 @@ enum Message {
     FollowSystemAppearance(bool),
     ShortcutKey(ShortcutCommand, String),
     PickInput,
+    PickInputDirectory,
     InputPicked(u64, Option<PathBuf>),
     PickOutput,
     OutputPicked(u64, Option<PathBuf>),
@@ -1039,6 +1040,19 @@ impl State {
                     move |path| Message::InputPicked(project_id, path),
                 );
             }
+            Message::PickInputDirectory => {
+                let project_id = self.active_project;
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Select input directory")
+                            .pick_folder()
+                            .await
+                            .map(|file| file.path().to_path_buf())
+                    },
+                    move |path| Message::InputPicked(project_id, path),
+                );
+            }
             Message::InputPicked(id, path) => {
                 if let Some(project) = self.projects.iter_mut().find(|project| project.id == id) {
                     apply_path_selection(&mut project.input, &mut project.input_selection, path);
@@ -1353,6 +1367,9 @@ impl State {
                 self.active_menu = None;
                 return match command {
                     WorkbenchCommand::OpenInput => self.update(Message::PickInput),
+                    WorkbenchCommand::OpenInputDirectory => {
+                        self.update(Message::PickInputDirectory)
+                    }
                     WorkbenchCommand::ChooseOutput => self.update(Message::PickOutput),
                     WorkbenchCommand::SaveSession => self.update(Message::SaveSession),
                     WorkbenchCommand::RestoreSession => self.update(Message::RestoreSession),
