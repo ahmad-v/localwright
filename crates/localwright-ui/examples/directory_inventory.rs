@@ -9,7 +9,9 @@ fn inventory(request: Request, job: Job) -> localwright_core::Result<Outcome> {
     let metadata = std::fs::symlink_metadata(root)
         .map_err(|error| Error::input(format!("Could not inspect selected directory: {error}")))?;
     if !metadata.file_type().is_dir() {
-        return Err(Error::input("Select a directory, not a file or symbolic link"));
+        return Err(Error::input(
+            "Select a directory, not a file or symbolic link",
+        ));
     }
 
     let entries = std::fs::read_dir(root)
@@ -25,8 +27,9 @@ fn inventory(request: Request, job: Job) -> localwright_core::Result<Outcome> {
                 format!("Selected directory exceeds the {MAX_ENTRIES} entry limit"),
             ));
         }
-        let entry = entry
-            .map_err(|error| Error::input(format!("Could not inspect a directory entry: {error}")))?;
+        let entry = entry.map_err(|error| {
+            Error::input(format!("Could not inspect a directory entry: {error}"))
+        })?;
         let kind = entry
             .file_type()
             .map_err(|error| Error::input(format!("Could not inspect an entry type: {error}")))?;
