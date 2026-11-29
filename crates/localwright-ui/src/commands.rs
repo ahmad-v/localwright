@@ -9,6 +9,8 @@ pub enum WorkbenchCommand {
     OpenInputDirectory,
     /// Open the native output-file picker.
     ChooseOutput,
+    /// Open the native output-directory picker.
+    ChooseOutputDirectory,
     /// Open a new independent project tab.
     NewProject,
     /// Close the active project tab.
@@ -79,6 +81,12 @@ pub const COMMAND_REGISTRY: &[CommandDescriptor] = &[
         label: "Save as…",
         menu: CommandMenu::File,
         toolbar: true,
+    },
+    CommandDescriptor {
+        command: WorkbenchCommand::ChooseOutputDirectory,
+        label: "Choose output directory…",
+        menu: CommandMenu::File,
+        toolbar: false,
     },
     CommandDescriptor {
         command: WorkbenchCommand::NewProject,
@@ -173,9 +181,14 @@ mod tests {
             assert!(!descriptor.label.is_empty());
             assert!(CommandMenu::all().contains(&descriptor.menu));
         }
-        assert_eq!(commands.len(), 13);
+        assert_eq!(commands.len(), 14);
         assert!(COMMAND_REGISTRY.iter().any(|item| {
             item.command == WorkbenchCommand::OpenInputDirectory
+                && item.menu == CommandMenu::File
+                && !item.toolbar
+        }));
+        assert!(COMMAND_REGISTRY.iter().any(|item| {
+            item.command == WorkbenchCommand::ChooseOutputDirectory
                 && item.menu == CommandMenu::File
                 && !item.toolbar
         }));

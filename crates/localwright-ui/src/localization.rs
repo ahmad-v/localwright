@@ -101,6 +101,7 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         "Save as" => "Guardar como",
         "Open input…" => "Abrir entrada…",
         "Open input directory…" => "Abrir directorio de entrada…",
+        "Choose output directory…" => "Elegir directorio de salida…",
         "Save as…" => "Guardar como…",
         "New project tab" => "Nueva pestaña de proyecto",
         "Close project tab" => "Cerrar pestaña de proyecto",
@@ -165,6 +166,7 @@ mod tests {
     fn localizes_table_and_file_controls_without_translating_data() {
         for (source, expected) in [
             ("Open input directory…", "Abrir directorio de entrada…"),
+            ("Choose output directory…", "Elegir directorio de salida…"),
             ("Browse…", "Examinar…"),
             ("Save as…", "Guardar como…"),
             ("Path to local input", "Ruta del archivo de entrada"),
