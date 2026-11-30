@@ -266,6 +266,20 @@ mod tests {
     }
 
     #[test]
+    fn persists_each_built_in_language_without_changing_settings_schema() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("app/workbench.json");
+        for language in ["en", "es", "fr", "de"] {
+            let prefs = Preferences {
+                language: language.into(),
+                ..Preferences::default()
+            };
+            prefs.save(&path).unwrap();
+            assert_eq!(Preferences::load(&path).unwrap().language, language);
+        }
+    }
+
+    #[test]
     fn persists_system_appearance_preference_and_migrates_older_settings() {
         assert!(Preferences::default().follow_system_appearance);
         let directory = tempfile::tempdir().unwrap();
