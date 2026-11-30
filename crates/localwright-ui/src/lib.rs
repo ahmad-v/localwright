@@ -181,6 +181,12 @@ pub type TableWorkspaceProvider = fn(&str) -> std::result::Result<Option<TableWo
 /// A theme name followed by the RGB background, text, and accent colors.
 pub type ThemePreset = (&'static str, [u8; 3], [u8; 3], [u8; 3]);
 
+/// Translate an application-owned operation label or hint for the selected
+/// workbench language. Return the source text when the application has no
+/// translation. This function is called while drawing the native workbench,
+/// so it must be fast, deterministic, and free of I/O.
+pub type OperationTranslator = fn(Language, &'static str) -> &'static str;
+
 /// Initial presets for client-area colors.
 pub const THEMES: &[ThemePreset] = &[
     ("Modern Light", [250, 250, 250], [25, 25, 28], [29, 90, 155]),
@@ -516,17 +522,42 @@ fn preview_table_view(table: PreviewTable) -> Element<'static, Message> {
 }
 
 #[derive(Clone, Copy)]
-struct OperationChoice(&'static Operation);
+struct OperationChoice {
+    operation: &'static Operation,
+    label: &'static str,
+}
 
 impl PartialEq for OperationChoice {
     fn eq(&self, other: &Self) -> bool {
-        self.0.id == other.0.id
+        self.operation.id == other.operation.id
     }
 }
 
 impl fmt::Display for OperationChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.label)
+        f.write_str(self.label)
+    }
+}
+
+fn application_operation_text(
+    translator: Option<OperationTranslator>,
+    language: Language,
+    source: &'static str,
+) -> &'static str {
+    translator.map_or_else(
+        || localization::translate(language, source),
+        |translate| translate(language, source),
+    )
+}
+
+fn operation_choice(
+    operation: &'static Operation,
+    language: Language,
+    translator: Option<OperationTranslator>,
+) -> OperationChoice {
+    OperationChoice {
+        operation,
+        label: application_operation_text(translator, language, operation.label),
     }
 }
 
@@ -558,6 +589,7 @@ fn system_appearance_subscription() -> Subscription<Message> {
 
 struct State {
     ops: &'static [Operation],
+    operation_translator: Option<OperationTranslator>,
     handler: Handler,
     projects: Vec<Project>,
     active_project: u64,
@@ -1549,7 +1581,11 @@ impl State {
             Some(error) => format!("{}\n{error}", self.status),
             None => self.status.clone(),
         };
-        let ops = self.ops.iter().map(OperationChoice).collect::<Vec<_>>();
+        let ops = self
+            .ops
+            .iter()
+            .map(|operation| operation_choice(operation, language, self.operation_translator))
+            .collect::<Vec<_>>();
         let themes = THEMES.iter().map(|t| t.0.to_owned()).collect::<Vec<_>>();
         let selected_theme = if self.preferences.follow_system_appearance {
             self.system_appearance
@@ -1572,8 +1608,19 @@ impl State {
         let input_style = move |theme: &Theme, status: text_input::Status| {
             styled_input(theme, status, enhanced_focus)
         };
-        let selected = ops.iter().copied().find(|o| o.0.id == project.selected);
-        let hint = selected.map(|o| o.0.hint).unwrap_or("");
+        let selected = ops
+            .iter()
+            .copied()
+            .find(|choice| choice.operation.id == project.selected);
+        let hint = selected
+            .map(|choice| {
+                application_operation_text(
+                    self.operation_translator,
+                    language,
+                    choice.operation.hint,
+                )
+            })
+            .unwrap_or("");
         let menu_bar = row(CommandMenu::all()
             .iter()
             .copied()
@@ -1662,7 +1709,7 @@ impl State {
                                 row![
                                     text(tr("Operation")),
                                     pick_list(ops.clone(), selected, |choice| Message::Select(
-                                        choice.0.id
+                                        choice.operation.id
                                     ))
                                     .style(picker_style)
                                 ]
@@ -2078,7 +2125,30 @@ fn styled_input(
 /// handler is responsible for input limits, error handling, and checking for
 /// cancellation. An empty operation list displays the shell without a Run action.
 pub fn run(title: &'static str, ops: &'static [Operation], handler: Handler) -> iced::Result {
-    run_workbench(title, ops, handler, None, None, None)
+    run_workbench(title, ops, handler, None, None, None, None)
+}
+
+/// Open the workbench with persisted preferences and an application-owned
+/// translation catalog for operation labels and hints. The common workbench
+/// controls continue to use Localwright's built-in catalogs. Applications
+/// retain ownership of their operation text and can return `source` for any
+/// untranslated entry.
+pub fn run_with_localized_operations(
+    title: &'static str,
+    app_key: &'static str,
+    ops: &'static [Operation],
+    handler: Handler,
+    translator: OperationTranslator,
+) -> iced::Result {
+    run_workbench(
+        title,
+        ops,
+        handler,
+        app_preferences_path(app_key),
+        None,
+        None,
+        Some(translator),
+    )
 }
 
 /// Open the workbench with appearance and workspace preferences saved under a stable application key.
@@ -2099,6 +2169,7 @@ pub fn run_with_saved_appearance(
         ops,
         handler,
         app_preferences_path(app_key),
+        None,
         None,
         None,
     )
@@ -2125,6 +2196,7 @@ pub fn run_with_saved_appearance_and_table_workspace(
         app_preferences_path(app_key),
         Some(provider),
         None,
+        None,
     )
 }
 
@@ -2146,6 +2218,7 @@ pub fn run_with_saved_appearance_and_query_table_workspace(
         app_preferences_path(app_key),
         None,
         Some(provider),
+        None,
     )
 }
 
@@ -2156,6 +2229,7 @@ fn run_workbench(
     preferences_path: Option<PathBuf>,
     table_workspace_provider: Option<TableWorkspaceProvider>,
     query_table_workspace_provider: Option<QueryTableWorkspaceProvider>,
+    operation_translator: Option<OperationTranslator>,
 ) -> iced::Result {
     let (preferences, preferences_error) = match preferences_path.as_deref().map(Preferences::load)
     {
@@ -2195,6 +2269,7 @@ fn run_workbench(
             (
                 State {
                     ops,
+                    operation_translator,
                     handler,
                     projects,
                     active_project,
@@ -2222,6 +2297,60 @@ fn run_workbench(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn counter_translations(language: Language, source: &'static str) -> &'static str {
+        match (language, source) {
+            (Language::Spanish, "Count") => "Contar",
+            (Language::Spanish, "Count characters in the draft.") => {
+                "Contar caracteres del borrador."
+            }
+            (Language::French, "Count") => "Compter",
+            (Language::French, "Count characters in the draft.") => {
+                "Compter les caractères du brouillon."
+            }
+            (Language::German, "Count") => "Zählen",
+            (Language::German, "Count characters in the draft.") => "Zeichen im Entwurf zählen.",
+            _ => source,
+        }
+    }
+
+    #[test]
+    fn application_catalog_localizes_operation_choices_and_hints_with_fallback() {
+        static OPERATION: Operation = Operation {
+            id: "count",
+            label: "Count",
+            hint: "Count characters in the draft.",
+        };
+        let french = operation_choice(&OPERATION, Language::French, Some(counter_translations));
+        assert_eq!(french.label, "Compter");
+        assert_eq!(french.to_string(), "Compter");
+        assert_eq!(
+            application_operation_text(
+                Some(counter_translations),
+                Language::French,
+                OPERATION.hint
+            ),
+            "Compter les caractères du brouillon."
+        );
+
+        let fallback = operation_choice(&OPERATION, Language::French, None);
+        assert_eq!(fallback.label, "Count");
+        assert_eq!(fallback.operation.id, OPERATION.id);
+        assert_eq!(
+            application_operation_text(Some(counter_translations), Language::Spanish, "unknown"),
+            "unknown"
+        );
+
+        let mut state = state_for_test();
+        state.operation_translator = Some(counter_translations);
+        let _ = state.update(Message::Language("Français".into()));
+        let selected_language = Language::parse(&state.preferences.language).unwrap();
+        assert_eq!(selected_language, Language::French);
+        assert_eq!(
+            operation_choice(&OPERATION, selected_language, state.operation_translator).label,
+            "Compter"
+        );
+    }
 
     #[test]
     fn dataset_paging_controls_preserve_query_and_bound_pages() {
@@ -2353,6 +2482,7 @@ mod tests {
             .expect("test workspace split is valid");
         State {
             ops,
+            operation_translator: None,
             handler: |_request, _job| Ok(Outcome::default()),
             projects: vec![Project::new(1, ops)],
             active_project: 1,
