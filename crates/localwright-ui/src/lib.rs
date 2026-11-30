@@ -702,9 +702,9 @@ fn workspace_navigation_shortcut(
         return None;
     }
     match key.as_ref() {
-        Key::Character(value) if value == "1" => Some(WorkspaceTab::Result),
-        Key::Character(value) if value == "2" => Some(WorkspaceTab::Draft),
-        Key::Character(value) if value == "3" && has_table => Some(WorkspaceTab::Table),
+        Key::Character("1") => Some(WorkspaceTab::Result),
+        Key::Character("2") => Some(WorkspaceTab::Draft),
+        Key::Character("3") if has_table => Some(WorkspaceTab::Table),
         _ => None,
     }
 }
