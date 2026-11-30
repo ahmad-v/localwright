@@ -71,7 +71,7 @@ impl Language {
 
 /// Translate a workbench label, returning `source` when no translation exists.
 pub fn translate(language: Language, source: &'static str) -> &'static str {
-    let catalog = match language {
+    match language {
         Language::English => return source,
         Language::Spanish => match source {
             "File" => "Archivo", "Edit" => "Editar", "View" => "Ver", "Tools" => "Herramientas",
@@ -146,8 +146,7 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
             "Results" => "Ergebnisse", "Draft / transcript" => "Entwurf / Transkript", "Keyboard shortcuts" => "Tastenkürzel", "Toggle toolbar" => "Werkzeugleiste ein- oder ausblenden",
             _ => source,
         },
-    };
-    catalog
+    }
 }
 
 #[cfg(test)]
