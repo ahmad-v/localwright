@@ -24,7 +24,7 @@ use iced::{
     },
     Border, Color, Element, Length, Subscription, Task, Theme,
 };
-pub use localization::{translate as localize, Language};
+pub use localization::{translate as localize, translate_text as localize_text, Language};
 use localwright_core::{Error, ErrorKind, Handler, Job, Operation, Outcome, Request, Result};
 use preferences::{app_preferences_path, Preferences};
 use project_tabs::{PersistedProjectTab, PersistedProjectTabs, MAX_PROJECT_ID, MAX_PROJECT_TABS};
@@ -1979,7 +1979,10 @@ impl State {
                             column![
                                 tabs,
                                 text(workspace_navigation_hint(language, has_table)).size(12),
-                                text(status.clone()).wrapping(text::Wrapping::WordOrGlyph),
+                                text(
+                                    localization::translate_text(language, &status).into_owned(),
+                                )
+                                .wrapping(text::Wrapping::WordOrGlyph),
                                 panel
                             ]
                             .spacing(12),

@@ -3,6 +3,8 @@
 //! Applications can use these catalogs directly or provide their own translated
 //! operation labels. Unknown messages deliberately fall back to the source text.
 
+use std::borrow::Cow;
+
 /// A built-in workbench language.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
@@ -38,9 +40,10 @@ impl Language {
         }
     }
 
-    /// Parse a supported BCP 47 language tag. This catalog supports the `en`
-    /// and `es` primary languages with optional 2–8 ASCII alphanumeric subtags;
-    /// regional variants use the base language (for example, `es-MX`).
+    /// Parse a supported BCP 47 language tag. This catalog supports the `en`,
+    /// `es`, `fr`, and `de` primary languages with optional 2–8 ASCII
+    /// alphanumeric subtags; regional variants use the base language (for
+    /// example, `es-MX`).
     pub fn parse(value: &str) -> Option<Self> {
         if value.is_empty() || value.len() > 63 || !value.is_ascii() {
             return None;
@@ -149,6 +152,81 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
     }
 }
 
+/// Translate a runtime message or return it unchanged when it is not in the
+/// built-in catalog. This is useful for status text assembled at runtime; apps
+/// can pass dynamic strings without leaking them or forcing them to be `'static`.
+///
+/// The built-in catalogs intentionally cover Localwright-owned messages. An
+/// embedding application's operation labels remain its responsibility.
+pub fn translate_text<'a>(language: Language, source: &'a str) -> Cow<'a, str> {
+    let translated = match language {
+        Language::English => None,
+        Language::Spanish => match source {
+            "Ready" => Some("Listo"),
+            "Running operation" => Some("Ejecutando operación"),
+            "Cancellation requested; waiting for operation" => {
+                Some("Cancelación solicitada; esperando a que termine la operación")
+            }
+            "Finished" => Some("Terminado"),
+            "Table workspace unavailable" => Some("Espacio de tabla no disponible"),
+            "High-contrast focus outlines enabled" => {
+                Some("Contornos de foco de alto contraste activados")
+            }
+            "High-contrast focus outlines disabled" => {
+                Some("Contornos de foco de alto contraste desactivados")
+            }
+            "High-contrast workbench palette enabled" => Some("Paleta de alto contraste activada"),
+            "High-contrast workbench palette disabled" => {
+                Some("Paleta de alto contraste desactivada")
+            }
+            _ => None,
+        },
+        Language::French => match source {
+            "Ready" => Some("Prêt"),
+            "Running operation" => Some("Exécution de l’opération"),
+            "Cancellation requested; waiting for operation" => {
+                Some("Annulation demandée ; attente de la fin de l’opération")
+            }
+            "Finished" => Some("Terminé"),
+            "Table workspace unavailable" => Some("Espace de tableau indisponible"),
+            "High-contrast focus outlines enabled" => {
+                Some("Contours de focus à contraste élevé activés")
+            }
+            "High-contrast focus outlines disabled" => {
+                Some("Contours de focus à contraste élevé désactivés")
+            }
+            "High-contrast workbench palette enabled" => Some("Palette à contraste élevé activée"),
+            "High-contrast workbench palette disabled" => {
+                Some("Palette à contraste élevé désactivée")
+            }
+            _ => None,
+        },
+        Language::German => match source {
+            "Ready" => Some("Bereit"),
+            "Running operation" => Some("Vorgang wird ausgeführt"),
+            "Cancellation requested; waiting for operation" => {
+                Some("Abbruch angefordert; Vorgang wird beendet")
+            }
+            "Finished" => Some("Abgeschlossen"),
+            "Table workspace unavailable" => Some("Tabellenarbeitsbereich nicht verfügbar"),
+            "High-contrast focus outlines enabled" => {
+                Some("Fokusränder mit hohem Kontrast aktiviert")
+            }
+            "High-contrast focus outlines disabled" => {
+                Some("Fokusränder mit hohem Kontrast deaktiviert")
+            }
+            "High-contrast workbench palette enabled" => {
+                Some("Arbeitsbereich-Palette mit hohem Kontrast aktiviert")
+            }
+            "High-contrast workbench palette disabled" => {
+                Some("Arbeitsbereich-Palette mit hohem Kontrast deaktiviert")
+            }
+            _ => None,
+        },
+    };
+    translated.map_or_else(|| Cow::Borrowed(source), Cow::Borrowed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +256,24 @@ mod tests {
         assert_eq!(translate(Language::French, "Run"), "Exécuter");
         assert_eq!(translate(Language::German, "Run"), "Ausführen");
         assert_eq!(translate(Language::English, "Run"), "Run");
+    }
+
+    #[test]
+    fn runtime_messages_are_localized_without_losing_dynamic_fallbacks() {
+        for (language, expected) in [
+            (Language::Spanish, "Ejecutando operación"),
+            (Language::French, "Exécution de l’opération"),
+            (Language::German, "Vorgang wird ausgeführt"),
+        ] {
+            assert_eq!(translate_text(language, "Running operation"), expected);
+        }
+
+        let dynamic = format!("A consumer-specific result: {}", 42);
+        assert_eq!(translate_text(Language::French, &dynamic), dynamic);
+        assert_eq!(
+            translate_text(Language::English, "Running operation"),
+            "Running operation"
+        );
     }
 
     #[test]
