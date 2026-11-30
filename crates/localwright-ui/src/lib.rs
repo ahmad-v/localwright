@@ -2781,7 +2781,11 @@ mod tests {
         );
         let spanish = workspace_navigation_hint(Language::Spanish, true);
         assert!(spanish.contains("Navegación del espacio de trabajo"));
-        assert!(spanish.contains("Ctrl+Alt+3 Tabla de datos"));
+        #[cfg(target_os = "macos")]
+        let modifier = "Command+Option";
+        #[cfg(not(target_os = "macos"))]
+        let modifier = "Ctrl+Alt";
+        assert!(spanish.contains(&format!("{modifier}+3 Tabla de datos")));
         assert!(!workspace_navigation_hint(Language::English, false).contains("Data table"));
     }
 
