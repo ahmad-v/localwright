@@ -531,7 +531,7 @@ impl fmt::Display for OperationChoice {
 }
 
 const SCALES: [u16; 7] = [80, 100, 125, 150, 200, 250, 300];
-const LANGUAGE_OPTIONS: [&str; 2] = ["English", "Español"];
+const LANGUAGE_OPTIONS: [&str; 4] = ["English", "Español", "Français", "Deutsch"];
 const SYSTEM_APPEARANCE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 fn system_appearance_subscription() -> Subscription<Message> {
@@ -1030,7 +1030,13 @@ impl State {
             }
             Message::SystemAppearanceMonitorUnavailable => {}
             Message::Language(value) => {
-                self.preferences.language = if value == "Español" { "es" } else { "en" }.into();
+                self.preferences.language = match value.as_str() {
+                    "Español" => "es",
+                    "Français" => "fr",
+                    "Deutsch" => "de",
+                    _ => "en",
+                }
+                .into();
                 self.save_preferences();
             }
             Message::Scale(v) => {
@@ -1624,11 +1630,7 @@ impl State {
                                 text(tr("Language")),
                                 pick_list(
                                     LANGUAGE_OPTIONS,
-                                    Some(if language == Language::Spanish {
-                                        "Español"
-                                    } else {
-                                        "English"
-                                    }),
+                                    Some(language.display_name()),
                                     |value| Message::Language(value.to_owned())
                                 )
                                 .style(picker_style)
