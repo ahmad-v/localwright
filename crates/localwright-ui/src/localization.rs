@@ -72,7 +72,7 @@ impl Language {
 /// Translate a workbench label, returning `source` when no translation exists.
 pub fn translate(language: Language, source: &'static str) -> &'static str {
     match language {
-        Language::English => return source,
+        Language::English => source,
         Language::Spanish => match source {
             "File" => "Archivo", "Edit" => "Editar", "View" => "Ver", "Tools" => "Herramientas",
             "Help" => "Ayuda", "Projects" => "Proyectos", "Operation" => "Operación", "Theme" => "Tema",
