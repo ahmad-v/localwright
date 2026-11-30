@@ -75,7 +75,7 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         Language::English => source,
         Language::Spanish => match source {
             "File" => "Archivo", "Edit" => "Editar", "View" => "Ver", "Tools" => "Herramientas",
-            "Help" => "Ayuda", "Projects" => "Proyectos", "Operation" => "Operación", "Theme" => "Tema",
+            "Help" => "Ayuda", "Projects" => "Proyectos", "Operation" => "Operación", "Workspace navigation" => "Navegación del espacio de trabajo", "Theme" => "Tema",
             "UI scale (%)" => "Escala de interfaz (%)", "Language" => "Idioma", "Show toolbar" => "Mostrar barra de herramientas",
             "High-contrast focus outlines" => "Contornos de foco de alto contraste", "High-contrast workbench palette" => "Paleta de alto contraste del espacio de trabajo",
             "Follow system appearance (updates automatically)" => "Seguir la apariencia del sistema (actualización automática)",
@@ -100,7 +100,7 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         },
         Language::French => match source {
             "File" => "Fichier", "Edit" => "Édition", "View" => "Affichage", "Tools" => "Outils", "Help" => "Aide",
-            "Projects" => "Projets", "Operation" => "Opération", "Theme" => "Thème", "UI scale (%)" => "Échelle de l’interface (%)",
+            "Projects" => "Projets", "Operation" => "Opération", "Workspace navigation" => "Navigation de l’espace de travail", "Theme" => "Thème", "UI scale (%)" => "Échelle de l’interface (%)",
             "Language" => "Langue", "Show toolbar" => "Afficher la barre d’outils", "High-contrast focus outlines" => "Contours de focus à contraste élevé",
             "High-contrast workbench palette" => "Palette de l’espace de travail à contraste élevé", "Follow system appearance (updates automatically)" => "Suivre l’apparence du système (mise à jour automatique)",
             "Input path" => "Chemin d’entrée", "New output path" => "Nouveau chemin de sortie", "Operation parameter" => "Paramètre de l’opération",
@@ -124,7 +124,7 @@ pub fn translate(language: Language, source: &'static str) -> &'static str {
         },
         Language::German => match source {
             "File" => "Datei", "Edit" => "Bearbeiten", "View" => "Ansicht", "Tools" => "Werkzeuge", "Help" => "Hilfe",
-            "Projects" => "Projekte", "Operation" => "Vorgang", "Theme" => "Design", "UI scale (%)" => "Oberflächenskalierung (%)",
+            "Projects" => "Projekte", "Operation" => "Vorgang", "Workspace navigation" => "Arbeitsbereich-Navigation", "Theme" => "Design", "UI scale (%)" => "Oberflächenskalierung (%)",
             "Language" => "Sprache", "Show toolbar" => "Werkzeugleiste anzeigen", "High-contrast focus outlines" => "Fokusränder mit hohem Kontrast",
             "High-contrast workbench palette" => "Arbeitsbereich-Palette mit hohem Kontrast", "Follow system appearance (updates automatically)" => "Systemdarstellung folgen (automatische Aktualisierung)",
             "Input path" => "Eingabepfad", "New output path" => "Neuer Ausgabepfad", "Operation parameter" => "Vorgangsparameter",
