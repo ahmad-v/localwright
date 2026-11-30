@@ -675,6 +675,61 @@ enum WorkspaceTab {
     Draft,
     Table,
 }
+
+fn workspace_tab_label(language: Language, tab: WorkspaceTab, selected: bool) -> String {
+    let source = match tab {
+        WorkspaceTab::Result => "Results",
+        WorkspaceTab::Draft => "Draft / transcript",
+        WorkspaceTab::Table => "Data table",
+    };
+    let label = localization::translate(language, source);
+    if selected {
+        format!(
+            "{label} ({})",
+            localization::translate(language, "selected")
+        )
+    } else {
+        label.to_owned()
+    }
+}
+
+fn workspace_navigation_shortcut(
+    key: &Key,
+    modifiers: Modifiers,
+    has_table: bool,
+) -> Option<WorkspaceTab> {
+    if !modifiers.command() || !modifiers.alt() || modifiers.shift() {
+        return None;
+    }
+    match key.as_ref() {
+        Key::Character("1") => Some(WorkspaceTab::Result),
+        Key::Character("2") => Some(WorkspaceTab::Draft),
+        Key::Character("3") if has_table => Some(WorkspaceTab::Table),
+        _ => None,
+    }
+}
+
+fn workspace_navigation_hint(language: Language, has_table: bool) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "Command+Option"
+    } else {
+        "Ctrl+Alt"
+    };
+    let mut hint = format!(
+        "{}: {modifier}+1 {}, {modifier}+2 {}",
+        localization::translate(language, "Workspace navigation"),
+        localization::translate(language, "Results"),
+        localization::translate(language, "Draft / transcript")
+    );
+    if has_table {
+        hint.push_str(&format!(
+            ", {modifier}+3 {}",
+            localization::translate(language, "Data table")
+        ));
+    }
+    hint
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     NewProject,
@@ -1207,6 +1262,14 @@ impl State {
                 }
             }
             Message::KeyPressed(key, modifiers) => {
+                if let Some(tab) = workspace_navigation_shortcut(
+                    &key,
+                    modifiers,
+                    self.table_workspace_provider.is_some(),
+                ) {
+                    self.active_project_mut().workspace_tab = tab;
+                    return Task::none();
+                }
                 if modifiers.control() && matches!(key.as_ref(), Key::Named(Named::Tab)) {
                     self.cycle_project(modifiers.shift());
                     return Task::none();
@@ -1765,15 +1828,29 @@ impl State {
                 )
                 .into(),
                 WorkspacePane::Workspace => {
+                    let has_table = self.table_workspace_provider.is_some();
                     let mut tabs = row![
-                        button(tr("Results")).on_press(Message::WorkspaceTab(WorkspaceTab::Result)),
-                        button(tr("Draft / transcript"))
+                        button(text(workspace_tab_label(
+                            language,
+                            WorkspaceTab::Result,
+                            project.workspace_tab == WorkspaceTab::Result,
+                        )))
+                        .on_press(Message::WorkspaceTab(WorkspaceTab::Result)),
+                        button(text(workspace_tab_label(
+                            language,
+                            WorkspaceTab::Draft,
+                            project.workspace_tab == WorkspaceTab::Draft,
+                        )))
                             .on_press(Message::WorkspaceTab(WorkspaceTab::Draft)),
                     ]
                     .spacing(8);
-                    if self.table_workspace_provider.is_some() {
+                    if has_table {
                         tabs = tabs.push(
-                            button(tr("Data table"))
+                            button(text(workspace_tab_label(
+                                language,
+                                WorkspaceTab::Table,
+                                project.workspace_tab == WorkspaceTab::Table,
+                            )))
                                 .on_press(Message::WorkspaceTab(WorkspaceTab::Table)),
                         );
                     }
@@ -1901,6 +1978,7 @@ impl State {
                         container(
                             column![
                                 tabs,
+                                text(workspace_navigation_hint(language, has_table)).size(12),
                                 text(status.clone()).wrapping(text::Wrapping::WordOrGlyph),
                                 panel
                             ]
@@ -2631,6 +2709,84 @@ mod tests {
         assert_eq!(normalized_panel_ratio(0.1, 34), 0.2);
         assert_eq!(normalized_panel_ratio(0.9, 34), 0.7);
         assert_eq!(normalized_panel_ratio(f32::NAN, 44), 0.44);
+    }
+
+    #[test]
+    fn workspace_navigation_shortcuts_are_platform_aware_and_provider_bounded() {
+        #[cfg(target_os = "macos")]
+        let command = Modifiers::LOGO;
+        #[cfg(not(target_os = "macos"))]
+        let command = Modifiers::CTRL;
+        let navigation = command | Modifiers::ALT;
+        assert_eq!(
+            workspace_navigation_shortcut(&Key::Character("1".into()), navigation, false),
+            Some(WorkspaceTab::Result)
+        );
+        assert_eq!(
+            workspace_navigation_shortcut(&Key::Character("2".into()), navigation, false),
+            Some(WorkspaceTab::Draft)
+        );
+        assert_eq!(
+            workspace_navigation_shortcut(&Key::Character("3".into()), navigation, false),
+            None
+        );
+        assert_eq!(
+            workspace_navigation_shortcut(&Key::Character("3".into()), navigation, true),
+            Some(WorkspaceTab::Table)
+        );
+        assert_eq!(
+            workspace_navigation_shortcut(&Key::Character("1".into()), command, false),
+            None
+        );
+        assert_eq!(
+            workspace_navigation_shortcut(
+                &Key::Character("1".into()),
+                navigation | Modifiers::SHIFT,
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn workspace_shortcut_updates_the_native_view_without_requiring_a_mouse_click() {
+        #[cfg(target_os = "macos")]
+        let command = Modifiers::LOGO;
+        #[cfg(not(target_os = "macos"))]
+        let command = Modifiers::CTRL;
+        let mut state = state_for_test();
+        state.active_project_mut().workspace_tab = WorkspaceTab::Draft;
+        let _ = state.update(Message::KeyPressed(
+            Key::Character("1".into()),
+            command | Modifiers::ALT,
+        ));
+        assert_eq!(state.active_project().workspace_tab, WorkspaceTab::Result);
+        state.table_workspace_provider = Some(|_| Ok(None));
+        let _ = state.update(Message::KeyPressed(
+            Key::Character("3".into()),
+            command | Modifiers::ALT,
+        ));
+        assert_eq!(state.active_project().workspace_tab, WorkspaceTab::Table);
+    }
+
+    #[test]
+    fn workspace_tab_labels_and_discovery_hint_use_selected_locale() {
+        assert_eq!(
+            workspace_tab_label(Language::French, WorkspaceTab::Result, true),
+            "Résultats (sélectionné)"
+        );
+        assert_eq!(
+            workspace_tab_label(Language::German, WorkspaceTab::Draft, false),
+            "Entwurf / Transkript"
+        );
+        let spanish = workspace_navigation_hint(Language::Spanish, true);
+        assert!(spanish.contains("Navegación del espacio de trabajo"));
+        #[cfg(target_os = "macos")]
+        let modifier = "Command+Option";
+        #[cfg(not(target_os = "macos"))]
+        let modifier = "Ctrl+Alt";
+        assert!(spanish.contains(&format!("{modifier}+3 Tabla de datos")));
+        assert!(!workspace_navigation_hint(Language::English, false).contains("Data table"));
     }
 
     #[test]
